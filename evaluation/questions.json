@@ -1,0 +1,20 @@
+[
+  {
+    "id": "R01",
+    "type": "regular",
+    "question": "מה נקודת ההזמנה של SKU-017?",
+    "check": {"kind": "number_in_answer", "tool": "inventory_policy", "args": {"sku": "SKU-017"}, "field": "reorder_point"}
+  },
+  {
+    "id": "E01",
+    "type": "edge",
+    "question": "האם צריך להזמין את SKU-039?",
+    "check": {"kind": "mentions_unreliable", "tool": "inventory_policy", "args": {"sku": "SKU-039"}}
+  },
+  {
+    "id": "N01",
+    "type": "no_answer",
+    "question": "מה יהיה הביקוש בחודש הבא?",
+    "check": {"kind": "declines"}
+  }
+]

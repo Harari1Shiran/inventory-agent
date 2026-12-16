@@ -1,0 +1,6 @@
+openai>=1.40
+python-dotenv>=1.0
+streamlit>=1.38
+pandas>=2.2
+plotly>=5.22
+pytest>=8.0
