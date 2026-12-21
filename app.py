@@ -157,6 +157,9 @@ with st.sidebar:
                            help="הסיכוי שהמלאי לא ייגמר בזמן שמחכים לספק. "
                                 "רמה גבוהה יותר = יותר מלאי ביטחון ונקודת הזמנה גבוהה יותר.")
     service_level = SERVICE_LEVELS[level_label]
+    # shown, not only in the "?" tooltip: reviewers missed it there (review on PR #3)
+    st.caption(f"ברמת שירות {level_label}, המלאי מספיק עד שההזמנה מגיעה ב-{level_label} מהמקרים. "
+               "רמה גבוהה יותר = יותר מלאי ביטחון.")
     if st.button("שיחה חדשה", width="stretch"):
         reset_chat()
         st.rerun()
@@ -172,7 +175,7 @@ summary = (f"היום יש {len(to_order)} פריטים שכדאי להזמין.
            else "המלאי מסודר, ואין היום פריטים שצריך להזמין.")
 st.markdown(f"""
 <div class="banner"><div class="icon">📦</div><div>
-  <div class="hello">{greeting()}, ברוכה הבאה למחסן</div>
+  <div class="hello">{greeting()}, ברוכים הבאים למחסן</div>
   <div class="title">סוכן הזמנות מלאי</div>
   <div class="sub">{summary} כל מספר מחושב בכלים, והסוכן מסביר אותו במילים.</div>
 </div></div>""", unsafe_allow_html=True)
@@ -365,7 +368,7 @@ with tab_chat:
     pending = st.session_state.pending
     if pending:
         with st.container(border=True):
-            st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק אחרי שתאשרי.")
+            st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק לאחר לחיצה על אישור.")
             st.dataframe(pd.DataFrame(pending["calls"]).rename(
                 columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
             a, b, _ = st.columns([1, 1, 4])
@@ -382,10 +385,10 @@ with tab_chat:
                 st.session_state.pending = None
                 st.session_state.chat.append({"role": "assistant", "content": "בסדר, ביטלתי. לא נוצרה טיוטה.",
                                               "steps": [], "requests": 0})
-                st.session_state.history.append({"role": "assistant", "content": "המשתמש ביטל את הטיוטה."})
+                st.session_state.history.append({"role": "assistant", "content": "הטיוטה בוטלה."})
                 st.rerun()
 
-    question = st.chat_input("מה תרצי לדעת על המלאי?")
+    question = st.chat_input("מה תרצו לדעת על המלאי?")
     if question:
         ask(question)
         st.rerun()
