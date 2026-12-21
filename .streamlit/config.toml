@@ -1,0 +1,15 @@
+# Pastel theme: lavender accents on a warm cream page. Font (Rubik) is loaded in app.py.
+[theme]
+base = "light"
+primaryColor = "#7F77DD"
+backgroundColor = "#FBF7F0"
+secondaryBackgroundColor = "#F3F0FB"
+textColor = "#2E2A4A"
+borderColor = "#DCD7F5"
+baseRadius = "12px"
+
+[theme.sidebar]
+backgroundColor = "#FBF7F0"
+
+[browser]
+gatherUsageStats = false
