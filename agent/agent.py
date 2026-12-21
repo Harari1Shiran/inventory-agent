@@ -1,30 +1,158 @@
 """The agent loop: plan -> act -> observe.  Owner: role B.
 
-TODO (role B) - implement run_agent():
-  1. Build messages: system prompt + conversation history + the new user message.
-  2. Call the model (openai.OpenAI(base_url=..., api_key=...)) with tools=TOOL_SCHEMAS.
-  3. If the model asks for tool calls:
-       - a tool in WRITE_TOOLS is NOT run here: return it as a pending action,
-         so the app can show an "אשר" button (approval before action).
-       - any other tool: run_tool(name, arguments), append the result as a
-         "tool" message, record the step (name, arguments, result), and loop.
-  4. Stop when the model answers without tool calls, or after config.MAX_STEPS.
-  5. Count the requests sent (M, needed for the budget in the evaluation).
-  6. A 429 (rate limit) or other API error becomes a clear message, never a traceback.
+run_agent() sends the conversation to the model together with the tool schemas. When the
+model asks for tools, the loop runs them, sends the results back and asks again, until the
+model answers in text or MAX_STEPS requests were sent.
+
+draft_purchase_request writes a file, so the loop never runs it: it returns it as a
+pending action, the app shows an "אשר" button, and only a click calls execute_pending().
 """
-from tools import TOOL_SCHEMAS, WRITE_TOOLS, run_tool  # noqa: F401
+import json
+
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
+
+from tools import TOOL_SCHEMAS, WRITE_TOOLS, run_tool
+
+from . import config
 
 SYSTEM_PROMPT = """\
-TODO (role B): write the system prompt. Decisions to include:
-- Answer in Hebrew. Every number comes from a tool; never calculate or invent numbers.
-- To decide what to order, call inventory_policy (without sku for all items).
-- Explain each recommendation with its numbers: stock, ROP, EOQ, lead time.
-- If a tool returns a warning (little history, no demand), say so and do not recommend with full confidence.
-- draft_purchase_request only after the user approved explicitly.
-- Demand forecasting is out of scope: say you cannot answer, do not guess.
+את/ה סוכן שעוזר למנהל/ת מחסן להחליט מה להזמין היום ובאיזו כמות.
+
+כללים:
+1. עונים בעברית בלבד, קצר וברור. בתשובה כותבים שמות בעברית (מצב מלאי, נקודת הזמנה, כמות להזמנה), לא את שמות השדות באנגלית.
+2. כל מספר בתשובה מגיע מתוצאה של כלי. אסור לחשב בעצמך או להמציא מספרים. אם חסר מספר, מפעילים כלי.
+3. כדי להחליט מה להזמין מפעילים inventory_policy. לשאלה על כל המחסן ("מה להזמין היום?") מפעילים אותו בלי sku: קריאה אחת בודקת את כל הפריטים.
+4. כל המלצה מנומקת במספרים: מצב מלאי (inventory_position = on_hand + on_order), נקודת הזמנה (reorder_point), כמות להזמנה (order_qty, שהיא ה-EOQ) וזמן אספקה (lead_time_days).
+   משמעות השדות: reorder_point = ביקוש יומי ממוצע × זמן אספקה + מלאי ביטחון (safety_stock). מזמינים כש-inventory_position ≤ reorder_point. אל תכתוב/י נוסחה או חישוב אחר משלך, רק את הערכים מהכלי.
+5. אם בתוצאה יש warning או reliable=false (מעט היסטוריה, אין ביקוש), אומרים את זה במפורש ולא ממליצים בביטחון מלא.
+6. כשהמשתמש/ת מבקש/ת ליצור טיוטת הזמנה, מפעילים מיד את draft_purchase_request עם sku, qty (ה-order_qty מהכלי) ו-reason עם המספרים. לא שואלים בטקסט "לאשר?": האפליקציה מציגה כפתור "אשר", והטיוטה נכתבת רק אחרי הלחיצה. בלי בקשה מפורשת ליצור טיוטה, לא מפעילים את הכלי הזה.
+7. מחוץ להיקף: חיזוי ביקוש עתידי, הנחות כמות ושליחת הזמנות לספקים. על שאלה כזו עונים שאין לך את היכולת הזו, בלי לנחש.
+8. מק"ט שלא קיים: אומרים שהוא לא קיים במערכת.
+9. "היום" בנתונים הוא 15.12.2026, התאריך האחרון בהיסטוריית הביקוש.
 """
 
 
-def run_agent(history: list[dict], user_message: str, provider: str, model: str) -> dict:
-    """Return {"answer": str, "steps": [...], "pending_action": dict | None, "requests": int}."""
-    raise NotImplementedError("role B")
+def _error_answer(message: str, steps: list, requests: int, history: list) -> dict:
+    return {"answer": message, "steps": steps, "pending_action": None,
+            "requests": requests, "history": history, "error": True}
+
+
+def _assistant_message(msg) -> dict:
+    """The model's message as a plain dict that can be sent back in the next request."""
+    out = {"role": "assistant", "content": msg.content or ""}
+    if msg.tool_calls:
+        out["tool_calls"] = [
+            {"id": tc.id, "type": "function",
+             "function": {"name": tc.function.name, "arguments": tc.function.arguments or "{}"}}
+            for tc in msg.tool_calls
+        ]
+    return out
+
+
+def _parse_args(raw) -> dict:
+    try:
+        args = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def run_agent(history: list[dict], user_message: str, provider: str, model: str,
+              service_level: float | None = None) -> dict:
+    """Answer one user message.
+
+    history: earlier turns as [{"role": "user" | "assistant", "content": str}, ...].
+    service_level: the level chosen in the app (0.90 / 0.95 / 0.99); None leaves the default.
+
+    Returns {
+      "answer": str,                 # text to show the user
+      "steps": [{"tool", "arguments", "result"}, ...],   # every tool the loop ran
+      "pending_action": None | {"tool": str, "calls": [arguments, ...]},  # waits for "אשר"
+      "requests": int,               # model requests sent (M, for the evaluation budget)
+      "history": [...],              # history + this turn, to pass to the next call
+      "error": bool,                 # True when the answer is an error message
+    }
+    """
+    steps: list[dict] = []
+    requests = 0
+    new_history = list(history) + [{"role": "user", "content": user_message}]
+
+    if provider not in config.PROVIDERS:
+        return _error_answer(f"ספק לא מוכר: {provider}", steps, requests, new_history)
+    key = config.api_key(provider)
+    if not key:
+        env = config.PROVIDERS[provider]["key_env"]
+        return _error_answer(f"חסר מפתח API לספק {provider}. מוסיפים את {env} לקובץ .env.",
+                             steps, requests, new_history)
+
+    client = OpenAI(base_url=config.PROVIDERS[provider]["base_url"], api_key=key, timeout=60)
+
+    system = SYSTEM_PROMPT
+    if service_level is not None:
+        system += f"\nרמת השירות שנבחרה באפליקציה: {service_level}. מעבירים אותה כ-service_level לכל קריאה ל-inventory_policy.\n"
+    messages = [{"role": "system", "content": system}] + new_history
+
+    while requests < config.MAX_STEPS:
+        try:
+            response = client.chat.completions.create(
+                model=model, messages=messages, tools=TOOL_SCHEMAS, temperature=0)
+        except RateLimitError:
+            return _error_answer("הגענו למגבלת הבקשות של הספק (429). מחכים דקה ומנסים שוב, או בוחרים מודל אחר.",
+                                 steps, requests + 1, new_history)
+        except APITimeoutError:
+            return _error_answer("המודל לא ענה בזמן. מנסים שוב בעוד רגע.", steps, requests + 1, new_history)
+        except APIConnectionError:
+            return _error_answer("אין חיבור לספק המודל. בודקים את החיבור לאינטרנט ומנסים שוב.",
+                                 steps, requests, new_history)
+        except APIStatusError as e:
+            if e.status_code in (401, 403):
+                msg = "מפתח ה-API נדחה. בודקים שהמפתח ב-.env נכון ובתוקף."
+            elif e.status_code == 404:
+                msg = f"המודל {model} לא נמצא אצל הספק. בוחרים מודל אחר."
+            else:
+                msg = f"הספק החזיר שגיאה ({e.status_code}). מנסים שוב או בוחרים מודל אחר."
+            return _error_answer(msg, steps, requests + 1, new_history)
+        except APIError:
+            return _error_answer("שגיאה בתקשורת עם המודל. מנסים שוב.", steps, requests + 1, new_history)
+        requests += 1
+
+        msg = response.choices[0].message
+        if not msg.tool_calls:
+            answer = (msg.content or "").strip() or "המודל לא החזיר תשובה. מנסים לנסח את השאלה אחרת."
+            new_history.append({"role": "assistant", "content": answer})
+            return {"answer": answer, "steps": steps, "pending_action": None,
+                    "requests": requests, "history": new_history, "error": False}
+
+        messages.append(_assistant_message(msg))
+        pending_calls = []
+        for tc in msg.tool_calls:
+            name = tc.function.name
+            if name in WRITE_TOOLS:
+                pending_calls.append(_parse_args(tc.function.arguments))
+                result = {"pending": "ממתין לאישור המשתמש באפליקציה. הטיוטה עוד לא נוצרה."}
+            else:
+                result = run_tool(name, tc.function.arguments)
+                steps.append({"tool": name, "arguments": _parse_args(tc.function.arguments), "result": result})
+            messages.append({"role": "tool", "tool_call_id": tc.id,
+                             "content": json.dumps(result, ensure_ascii=False)})
+
+        if pending_calls:
+            lines = [f"- {c.get('sku', '?')}: {c.get('qty', '?')} יחידות" for c in pending_calls]
+            answer = "הכנתי טיוטת הזמנה, והיא תיווצר רק אחרי אישור:\n" + "\n".join(lines)
+            new_history.append({"role": "assistant", "content": answer})
+            return {"answer": answer, "steps": steps,
+                    "pending_action": {"tool": "draft_purchase_request", "calls": pending_calls},
+                    "requests": requests, "history": new_history, "error": False}
+
+    answer = f"הסוכן עצר אחרי {config.MAX_STEPS} בקשות בלי תשובה סופית. מנסים לשאול שאלה ממוקדת יותר."
+    new_history.append({"role": "assistant", "content": answer})
+    return {"answer": answer, "steps": steps, "pending_action": None,
+            "requests": requests, "history": new_history, "error": True}
+
+
+def execute_pending(pending_action: dict) -> list[dict]:
+    """Run an approved pending action. The app calls this only after the user clicked "אשר"."""
+    tool = pending_action.get("tool")
+    if tool not in WRITE_TOOLS:
+        return [{"error": f"פעולה לא מוכרת: {tool}"}]
+    return [run_tool(tool, args) for args in pending_action.get("calls", [])]

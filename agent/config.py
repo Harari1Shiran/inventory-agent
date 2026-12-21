@@ -16,10 +16,14 @@ PROVIDERS = {
     "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "key_env": "GEMINI_API_KEY"},
 }
 
-# TODO (role B): fill in after testing tool calling on each model (stage 2).
-# The app's sidebar shows exactly this list. Example entry:
-#   {"label": "Llama on Groq", "provider": "groq", "model": "<model id from the provider's page>"},
-MODELS: list[dict] = []
+# The app's sidebar shows exactly this list, and the evaluation runs on every entry.
+# First tool-calling check (21.12.2026, 3 questions each, temperature 0): all three called
+# the right tool with the right sku on 3/3.
+MODELS: list[dict] = [
+    {"label": "GPT-OSS 120B (Groq)", "provider": "groq", "model": "openai/gpt-oss-120b"},
+    {"label": "GPT-OSS 20B (Groq)", "provider": "groq", "model": "openai/gpt-oss-20b"},
+    {"label": "Qwen 3.8 27B (Groq)", "provider": "groq", "model": "qwen/qwen3.8-27b"},
+]
 
 MAX_STEPS = 8  # hard stop for the agent loop
 
