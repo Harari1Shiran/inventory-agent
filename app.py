@@ -157,6 +157,9 @@ with st.sidebar:
                            help="הסיכוי שהמלאי לא ייגמר בזמן שמחכים לספק. "
                                 "רמה גבוהה יותר = יותר מלאי ביטחון ונקודת הזמנה גבוהה יותר.")
     service_level = SERVICE_LEVELS[level_label]
+    # shown, not only in the "?" tooltip: reviewers missed it there (review on PR #3)
+    st.caption(f"ברמת שירות {level_label}, המלאי מספיק עד שההזמנה מגיעה ב-{level_label} מהמקרים. "
+               "רמה גבוהה יותר = יותר מלאי ביטחון.")
     if st.button("שיחה חדשה", width="stretch"):
         reset_chat()
         st.rerun()
