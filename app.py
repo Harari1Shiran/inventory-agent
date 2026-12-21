@@ -1,25 +1,393 @@
 """Streamlit app.  Owner: role B.   Run:  streamlit run app.py
 
-TODO (role B) - the 8 requirements from the guidelines (section 6):
-  1. Question field and conversation; a "שיחה חדשה" button resets it.
-  2. 3-5 sample-question buttons.
-  3. The agent's steps visible: an expander per tool call (name, arguments, result).
-  4. Results as a table or chart, not only text.
-  5. Approval before action: draft_purchase_request runs only after clicking "אשר".
-  6. Model selection in the sidebar, from agent.config.MODELS.
-  7. Spinner while the agent works; a clear message on 429 or tool failure; no traceback.
-  8. One consistent language: Hebrew, right to left.
-
-And what project 6 asks for:
-  - "להזמנה היום" table: SKU, stock, ROP, recommended qty, reason, a checkbox per row.
-  - Selecting an item shows a chart of stock vs ROP and of historical demand.
-  - Service level choice (90% / 95% / 99%) that recomputes everything.
-  - "צור טיוטות הזמנה" button for the checked rows.
-  - A note that the free tier sleeps and the first load can take tens of seconds.
+Two tabs:
+  "להזמנה היום"  - the order table straight from inventory_policy (no model, no API requests),
+                   checkboxes, "צור טיוטות הזמנה" -> "אשר", and charts for the selected item.
+  "שאלו את הסוכן" - chat with the agent: sample questions, the agent's steps, tables,
+                   and "אשר" before any draft purchase request is written.
 """
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
-st.set_page_config(page_title="סוכן הזמנות מלאי", layout="wide")
-st.markdown("<style>body, .stApp {direction: rtl; text-align: right;}</style>", unsafe_allow_html=True)
-st.title("סוכן הזמנות מלאי")
-st.info("האפליקציה בבנייה.")
+from agent.agent import execute_pending, run_agent
+from agent.config import MODELS
+from tools import get_stock, inventory_policy
+from tools.inventory import DEFAULT_DAYS, data_dir
+
+# Pastel palette (theme colors are in .streamlit/config.toml)
+LAVENDER, LAVENDER_LIGHT, LAVENDER_PALE, LAVENDER_DARK = "#7F77DD", "#AFA9EC", "#CECBF6", "#3C3489"
+PEACH, MINT, TEXT = "#F0997B", "#5DCAA5", "#2E2A4A"
+TONES = {  # background, text, label
+    "lavender": ("#EEEDFE", "#3C3489", "#534AB7"),
+    "peach": ("#FAECE7", "#712B13", "#993C1D"),
+    "butter": ("#FAEEDA", "#633806", "#854F0B"),
+    "mint": ("#E1F5EE", "#085041", "#0F6E56"),
+}
+
+st.set_page_config(page_title="סוכן הזמנות מלאי", page_icon="📦", layout="wide")
+st.markdown(f"""
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+html, body, .stApp, .stApp * {{ font-family: 'Rubik', sans-serif; }}
+.stApp [data-testid="stIconMaterial"], .stApp .material-symbols-rounded {{ font-family: 'Material Symbols Rounded'; }}
+.stApp, [data-testid="stSidebar"], [data-testid="stChatMessage"], .stMarkdown, .stAlert,
+[data-testid="stExpander"], .stTabs, .stRadio, .stSelectbox, .stCheckbox {{ direction: rtl; text-align: right; }}
+[data-testid="stChatMessage"] {{ flex-direction: row-reverse; background: #FFFFFF; border: 1px solid #E8E4F8; border-radius: 16px; }}
+code, pre {{ direction: ltr; text-align: left; }}
+[data-testid="stDataFrame"], [data-testid="stDataFrameResizable"] {{ direction: ltr; }}  /* the grid is always drawn left to right; RTL comes from the column order */
+[data-testid="stChatMessageAvatarUser"] {{ background: #F4C0D1 !important; color: #72243E !important; }}
+[data-testid="stChatMessageAvatarAssistant"] {{ background: {LAVENDER_PALE} !important; color: {LAVENDER_DARK} !important; }}
+[data-testid="stSidebar"] {{ border-left: 1px solid {LAVENDER_PALE}; }}
+[data-testid="stVerticalBlockBorderWrapper"], .st-key-frame {{ border-color: {LAVENDER_PALE} !important; border-radius: 18px !important; background: #FFFFFF; }}
+h1, h2, h3 {{ color: {LAVENDER_DARK}; font-weight: 500 !important; }}
+.stButton button {{ border-radius: 999px; height: auto; min-height: 2.5rem; }}
+.stButton button p {{ white-space: normal; overflow: visible; text-overflow: clip; }}
+.banner {{ background: linear-gradient(120deg, #EEEDFE 0%, #F6EFFA 55%, #FBEAF0 100%); border-radius: 22px;
+          padding: 26px 30px; margin-bottom: 18px; display: flex; align-items: center; gap: 22px; }}
+.banner .icon {{ font-size: 46px; background: #FFFFFFAA; border-radius: 18px; width: 76px; height: 76px;
+                display: flex; align-items: center; justify-content: center; }}
+.banner .hello {{ font-size: 15px; color: #534AB7; }}
+.banner .title {{ font-size: 30px; font-weight: 600; color: {LAVENDER_DARK}; line-height: 1.25; }}
+.banner .sub {{ font-size: 15px; color: #534AB7; margin-top: 4px; }}
+.metric {{ border-radius: 16px; padding: 14px 18px; }}
+.metric .label {{ font-size: 14px; }}
+.metric .value {{ font-size: 32px; font-weight: 600; line-height: 1.2; }}
+.metric .hint {{ font-size: 12px; opacity: .85; }}
+</style>
+""", unsafe_allow_html=True)
+
+
+def metric_card(col, label: str, value, tone: str, hint: str = ""):
+    bg, fg, lab = TONES[tone]
+    col.markdown(f'<div class="metric" style="background:{bg};color:{fg}"><div class="label" style="color:{lab}">'
+                 f'{label}</div><div class="value">{value}</div>'
+                 f'<div class="hint" style="color:{lab}">{hint}</div></div>', unsafe_allow_html=True)
+
+
+def greeting() -> str:
+    hour = datetime.now(ZoneInfo("Asia/Jerusalem")).hour
+    if 5 <= hour < 12:
+        return "בוקר טוב"
+    if 12 <= hour < 17:
+        return "צהריים טובים"
+    if 17 <= hour < 21:
+        return "ערב טוב"
+    return "לילה טוב"
+
+
+def style_chart(fig, title: str):
+    fig.update_layout(title=dict(text=title, font=dict(size=17, color=LAVENDER_DARK)), height=360,
+                      margin=dict(t=56, b=20, l=20, r=20), font=dict(family="Rubik", color=TEXT),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      legend=dict(orientation="h", y=-0.12))
+    fig.update_xaxes(gridcolor="#EFECF8", zeroline=False)
+    fig.update_yaxes(gridcolor="#EFECF8", zeroline=False)
+    return fig
+
+SERVICE_LEVELS = {"90%": 0.90, "95%": 0.95, "99%": 0.99}
+SAMPLE_QUESTIONS = [
+    "מה צריך להזמין היום?",
+    "מה נקודת ההזמנה של SKU-017?",
+    "האם צריך להזמין את SKU-039?",
+    "כמה עולה לנו להחזיק את המלאי בשנה?",
+    "צור טיוטת הזמנה ל-SKU-008",
+]
+TOOL_LABELS = {
+    "get_stock": "בדיקת מלאי",
+    "get_demand_stats": "סטטיסטיקת ביקוש",
+    "inventory_policy": "חישוב מדיניות מלאי",
+    "draft_purchase_request": "טיוטת הזמנת רכש",
+}
+
+
+# ---------- state ----------
+
+def reset_chat():
+    st.session_state.chat = []        # what the screen shows: {"role", "content", "steps"}
+    st.session_state.history = []     # what the agent gets: {"role", "content"}
+    st.session_state.pending = None   # draft waiting for "אשר" (from the chat)
+    st.session_state.requests = 0
+
+
+if "chat" not in st.session_state:
+    reset_chat()
+if "table_pending" not in st.session_state:
+    st.session_state.table_pending = None  # drafts waiting for "אשר" (from the order table)
+
+
+# ---------- data for the charts (display only; every number in the table comes from the tools) ----------
+
+@st.cache_data
+def load_demand() -> pd.DataFrame:
+    df = pd.read_csv(data_dir() / "demand.csv", parse_dates=["date"])
+    return df.groupby(["sku", "date"], as_index=False)["qty"].sum()
+
+
+def demand_series(sku: str) -> pd.DataFrame:
+    """Daily demand for one item, with 0 on days without a row (as in the tools)."""
+    df = load_demand()
+    end = df["date"].max()
+    days = pd.date_range(end - timedelta(days=179), end, freq="D")
+    s = df[df["sku"] == sku].set_index("date")["qty"].reindex(days, fill_value=0)
+    first_sale = df.loc[df["sku"] == sku, "date"].min()
+    if pd.notna(first_sale):
+        s = s[s.index >= first_sale]
+    return s.rename_axis("date").reset_index()
+
+
+def reason_text(p: dict) -> str:
+    return (f"מצב מלאי {p['inventory_position']} ≤ נקודת הזמנה {p['reorder_point']}, "
+            f"זמן אספקה {p['lead_time_days']} ימים")
+
+
+# ---------- sidebar ----------
+
+with st.sidebar:
+    st.subheader("ההגדרות שלך")
+    if not MODELS:
+        st.error("לא הוגדרו מודלים. מוסיפים אותם ב-agent/config.py.")
+        st.stop()
+    labels = [m["label"] for m in MODELS]
+    model = MODELS[labels.index(st.selectbox("מודל שעונה בצ'אט", labels))]
+    level_label = st.radio("רמת שירות", list(SERVICE_LEVELS), index=1, horizontal=True,
+                           help="הסיכוי שהמלאי לא ייגמר בזמן שמחכים לספק. "
+                                "רמה גבוהה יותר = יותר מלאי ביטחון ונקודת הזמנה גבוהה יותר.")
+    service_level = SERVICE_LEVELS[level_label]
+    if st.button("שיחה חדשה", width="stretch"):
+        reset_chat()
+        st.rerun()
+    requests_box = st.empty()  # filled at the end, after this run's requests
+    st.divider()
+    st.caption("הנתונים סינתטיים, ו\"היום\" בהם הוא 15.12.2026.")
+    st.caption("בדמו החי השרת החינמי נרדם כשאין בו שימוש, אז הטעינה הראשונה יכולה לקחת כמה עשרות שניות.")
+
+
+policy = inventory_policy(service_level=service_level)
+to_order = policy["items_to_order"]
+summary = (f"היום יש {len(to_order)} פריטים שכדאי להזמין." if to_order
+           else "המלאי מסודר, ואין היום פריטים שצריך להזמין.")
+st.markdown(f"""
+<div class="banner"><div class="icon">📦</div><div>
+  <div class="hello">{greeting()}, ברוכה הבאה למחסן</div>
+  <div class="title">סוכן הזמנות מלאי</div>
+  <div class="sub">{summary} כל מספר מחושב בכלים, והסוכן מסביר אותו במילים.</div>
+</div></div>""", unsafe_allow_html=True)
+
+tab_orders, tab_chat = st.tabs(["📋 להזמנה היום", "💬 שאלו את הסוכן"])
+
+
+# ---------- tab 1: order table ----------
+
+with tab_orders:
+    c1, c2, c3 = st.columns(3)
+    metric_card(c1, "פריטים שנבדקו", policy["checked"], "lavender", "כל הפריטים במחסן")
+    metric_card(c2, "להזמנה היום", len(to_order), "peach", f"ברמת שירות {level_label}")
+    metric_card(c3, "שווה לבדוק", len(policy["flagged"]), "butter", "פריטים עם אזהרה")
+    st.write("")
+
+    with st.container(border=True):
+        st.subheader("מה כדאי להזמין היום")
+        if not to_order:
+            st.success("אין היום פריטים שצריך להזמין. בכל הפריטים המלאי מעל נקודת ההזמנה.")
+        else:
+            st.caption("מסמנים את הפריטים שרוצים להזמין ולוחצים על \"הכנת טיוטות הזמנה\". "
+                       "שום דבר לא נכתב לפני אישור.")
+            table = pd.DataFrame([{
+                "בחירה": False,
+                "מק\"ט": p["sku"],
+                "שם": p["name"],
+                "מלאי במחסן": p["on_hand"],
+                "בדרך": p["on_order"],
+                "נקודת הזמנה": p["reorder_point"],
+                "כמות מומלצת": p["order_qty"],
+                "למה": reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
+            } for p in to_order])
+            # The grid is drawn left to right, so the columns go in reverse to read right to left:
+            # "בחירה" on the right edge, "למה" on the left. Fixed widths keep the table inside the
+            # frame, so the right edge (where reading starts) is never scrolled out of view.
+            edited = st.data_editor(
+                table, hide_index=True, width="stretch", key=f"orders_{service_level}",
+                column_order=list(reversed(table.columns)),
+                disabled=[c for c in table.columns if c != "בחירה"],
+                column_config={
+                    "בחירה": st.column_config.CheckboxColumn("בחירה", help="מסמנים כדי להכין טיוטת הזמנה", width=70),
+                    "מק\"ט": st.column_config.TextColumn(width=90),
+                    "שם": st.column_config.TextColumn(width=140),
+                    "מלאי במחסן": st.column_config.NumberColumn(width=90),
+                    "בדרך": st.column_config.NumberColumn(width=60),
+                    "נקודת הזמנה": st.column_config.NumberColumn(width=100),
+                    "כמות מומלצת": st.column_config.NumberColumn(width=100),
+                    "למה": st.column_config.TextColumn(width=330, help="מעבירים את העכבר מעל התא כדי לראות את כל הנימוק"),
+                },
+            )
+            chosen = edited[edited["בחירה"]]
+            if st.button(f"הכנת טיוטות הזמנה ({len(chosen)})", disabled=chosen.empty):
+                by_sku = {p["sku"]: p for p in to_order}
+                st.session_state.table_pending = {"tool": "draft_purchase_request", "calls": [
+                    {"sku": s, "qty": by_sku[s]["order_qty"],
+                     "reason": f"{reason_text(by_sku[s])}, רמת שירות {level_label}"}
+                    for s in chosen["מק\"ט"]]}
+
+        pending = st.session_state.table_pending
+        if pending:
+            st.markdown("**רגע לפני שנכתבות הטיוטות:** הן נשמרות בקובץ מקומי בלבד, ולא נשלחות לספק.")
+            st.dataframe(pd.DataFrame(pending["calls"]).rename(
+                columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
+            a, b, _ = st.columns([1, 1, 4])
+            if a.button("✓ אשר", key="approve_table", type="primary", width="stretch"):
+                results = execute_pending(pending)
+                st.session_state.table_pending = None
+                ok = [r["request_id"] for r in results if r.get("ok")]
+                if ok:
+                    st.success("הטיוטות מוכנות: " + ", ".join(ok))
+                for r in results:
+                    if "error" in r:
+                        st.error(r["error"])
+            if b.button("ביטול", key="cancel_table", width="stretch"):
+                st.session_state.table_pending = None
+                st.rerun()
+
+        if policy["flagged"]:
+            with st.expander(f"⚠️ פריטים ששווה לבדוק ({len(policy['flagged'])})"):
+                st.dataframe(pd.DataFrame(policy["flagged"]).rename(
+                    columns={"sku": "מק\"ט", "name": "שם", "warning": "למה"}), hide_index=True, width="stretch")
+
+    st.write("")
+    with st.container(border=True):
+        st.subheader("מבט על פריט אחד")
+        stock_rows = get_stock()["items"]
+        options = [f"{r['sku']} · {r['name']}" for r in stock_rows]
+        default = next((i for i, r in enumerate(stock_rows) if to_order and r["sku"] == to_order[0]["sku"]), 0)
+        sku = stock_rows[options.index(st.selectbox("בחרו פריט", options, index=default))]["sku"]
+        p = inventory_policy(sku=sku, service_level=service_level)
+
+        m1, m2, m3, m4 = st.columns(4)
+        metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", "במחסן + בדרך")
+        metric_card(m2, "נקודת הזמנה", p["reorder_point"], "peach", "מתחתיה מזמינים")
+        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "כרית למקרה של עומס")
+        metric_card(m4, "כמות להזמנה", p["order_qty"], "lavender",
+                    "כדאי להזמין עכשיו" if p["should_order"] else "אין צורך כרגע")
+        if p["warning"]:
+            st.warning(p["warning"])
+
+        g1, g2 = st.columns(2)
+        with g1:
+            fig = go.Figure()
+            fig.add_bar(x=["מלאי"], y=[p["on_hand"]], name="במחסן", marker_color=LAVENDER_LIGHT, width=0.45)
+            fig.add_bar(x=["מלאי"], y=[p["on_order"]], name="בדרך", marker_color=LAVENDER_PALE, width=0.45)
+            fig.add_hline(y=p["reorder_point"], line_dash="dash", line_color=PEACH, line_width=2,
+                          annotation_text=f"נקודת הזמנה {p['reorder_point']}")
+            fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color=MINT, line_width=2,
+                          annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right")
+            fig.update_layout(barmode="stack")
+            st.plotly_chart(style_chart(fig, "מלאי מול נקודת ההזמנה"), width="stretch")
+        with g2:
+            series = demand_series(sku)
+            fig = go.Figure()
+            if series.empty:
+                fig.add_annotation(text="לפריט הזה אין ביקוש בנתונים", showarrow=False, font=dict(size=16))
+            else:
+                fig.add_scatter(x=series["date"], y=series["qty"], mode="lines", name="ביקוש יומי",
+                                line=dict(color=LAVENDER, width=1.6), fill="tozeroy", fillcolor="rgba(206,203,246,0.35)")
+                end = series["date"].max()
+                fig.add_vrect(x0=end - timedelta(days=DEFAULT_DAYS - 1), x1=end, fillcolor=LAVENDER_PALE,
+                              opacity=0.25, line_width=0, annotation_text=f"{DEFAULT_DAYS} הימים שבחישוב")
+                if p["mean_daily"]:
+                    fig.add_hline(y=p["mean_daily"], line_dash="dash", line_color=PEACH, line_width=2,
+                                  annotation_text=f"ממוצע {p['mean_daily']:.1f} ביום", annotation_position="top left")
+            fig.update_layout(showlegend=False)
+            st.plotly_chart(style_chart(fig, "ביקוש יומי לאורך זמן"), width="stretch")
+
+    drafts_path = data_dir() / "purchase_requests.csv"
+    if drafts_path.exists():
+        with st.expander("טיוטות ההזמנה שהכנת"):
+            st.dataframe(pd.read_csv(drafts_path), hide_index=True, width="stretch")
+
+
+# ---------- tab 2: chat ----------
+
+def show_steps(steps: list[dict]):
+    for s in steps:
+        with st.expander(f"הסוכן השתמש ב: {TOOL_LABELS.get(s['tool'], s['tool'])}"):
+            st.markdown("**מה הסוכן ביקש**")
+            st.json(s["arguments"] or {}, expanded=True)
+            st.markdown("**מה חזר מהכלי**")
+            result = s["result"]
+            rows = result.get("items_to_order") if isinstance(result, dict) else None
+            if rows:
+                st.dataframe(pd.DataFrame(rows)[["sku", "name", "inventory_position", "reorder_point",
+                                                 "order_qty", "lead_time_days"]].rename(columns={
+                    "sku": "מק\"ט", "name": "שם", "inventory_position": "מצב מלאי",
+                    "reorder_point": "נקודת הזמנה", "order_qty": "כמות להזמנה", "lead_time_days": "זמן אספקה"}),
+                    hide_index=True, width="stretch")
+            st.json(result, expanded=False)
+
+
+def ask(question: str):
+    st.session_state.chat.append({"role": "user", "content": question, "steps": []})
+    with st.spinner("הסוכן בודק את הנתונים..."):
+        r = run_agent(st.session_state.history, question, model["provider"], model["model"],
+                      service_level=service_level)
+    st.session_state.requests += r["requests"]
+    st.session_state.history = r["history"]
+    st.session_state.pending = r["pending_action"]
+    st.session_state.chat.append({"role": "assistant", "content": r["answer"], "steps": r["steps"],
+                                  "error": r["error"], "requests": r["requests"]})
+
+
+with tab_chat:
+    st.markdown("**אפשר להתחיל מאחת השאלות האלה, או לכתוב שאלה משלך למטה**")
+    clicked = None
+    for start in range(0, len(SAMPLE_QUESTIONS), 3):
+        row = SAMPLE_QUESTIONS[start:start + 3]
+        for col, q in zip(st.columns(3), row):
+            if col.button(q, width="stretch"):
+                clicked = q
+    if clicked:
+        ask(clicked)
+
+    for msg in st.session_state.chat:
+        with st.chat_message(msg["role"]):
+            if msg["role"] == "assistant":
+                show_steps(msg["steps"])
+                if msg.get("error"):
+                    st.error(msg["content"])
+                else:
+                    st.markdown(msg["content"])
+                st.caption(f"{msg.get('requests', 0)} בקשות למודל")
+            else:
+                st.markdown(msg["content"])
+
+    pending = st.session_state.pending
+    if pending:
+        with st.container(border=True):
+            st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק אחרי שתאשרי.")
+            st.dataframe(pd.DataFrame(pending["calls"]).rename(
+                columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
+            a, b, _ = st.columns([1, 1, 4])
+            if a.button("✓ אשר", key="approve_chat", type="primary", width="stretch"):
+                results = execute_pending(pending)
+                st.session_state.pending = None
+                lines = [f"הטיוטה מוכנה ({r['request_id']}): {r['sku']}, {r['qty']} יחידות" if r.get("ok")
+                         else f"שגיאה: {r['error']}" for r in results]
+                note = "\n".join(lines)
+                st.session_state.chat.append({"role": "assistant", "content": note, "steps": [], "requests": 0})
+                st.session_state.history.append({"role": "assistant", "content": note})
+                st.rerun()
+            if b.button("ביטול", key="cancel_chat", width="stretch"):
+                st.session_state.pending = None
+                st.session_state.chat.append({"role": "assistant", "content": "בסדר, ביטלתי. לא נוצרה טיוטה.",
+                                              "steps": [], "requests": 0})
+                st.session_state.history.append({"role": "assistant", "content": "המשתמש ביטל את הטיוטה."})
+                st.rerun()
+
+    question = st.chat_input("מה תרצי לדעת על המלאי?")
+    if question:
+        ask(question)
+        st.rerun()
+
+requests_box.caption(f"בשיחה הזו נשלחו {st.session_state.requests} בקשות למודל")

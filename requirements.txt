@@ -4,3 +4,4 @@ streamlit>=1.38
 pandas>=2.2
 plotly>=5.22
 pytest>=8.0
+tzdata>=2024.1          # Israel time for the greeting (Windows has no time zone database)
