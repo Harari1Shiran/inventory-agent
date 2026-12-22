@@ -67,6 +67,10 @@ def test_count_of_items_to_order():
     ("לא צריך להזמין היום: מצב המלאי 500, מעל נקודת ההזמנה.", False, True),
     ("אין צורך להזמין כרגע.", False, True),
     ("לא. המלאי מספיק.", False, True),
+    # review on PR #5: the rule explained after the answer is not a "yes"
+    ("לא צריך להזמין היום. יש להזמין כשמצב המלאי יורד לנקודת ההזמנה.", False, True),
+    ("כן, צריך להזמין.\nאם המלאי היה מעל נקודת ההזמנה, לא צריך להזמין.", True, False),
+    ("המלאי הנוכחי 500 יחידות.", False, False),
 ])
 def test_says_yes_no(text, yes, no):
     assert ev.says_yes_no(text) == (yes, no)
@@ -91,6 +95,29 @@ def test_all_skus_in_answer():
     assert not ev.is_correct(question, ans("\n".join(full.splitlines()[1:])))
 
 
+def test_listing_every_sku_is_not_correct():
+    # review on PR #5: an answer with all 40 SKUs contains the right ones too
+    question = q("all_skus_in_answer", "inventory_policy", {}, "items_to_order")
+    every = "\n".join(f"- SKU-{i:03d}" for i in range(1, 41))
+    assert not ev.is_correct(question, ans(every))
+
+
+def test_flagged_items_may_be_mentioned():
+    question = q("all_skus_in_answer", "inventory_policy", {}, "items_to_order")
+    policy = run_tool("inventory_policy", {})
+    to_order = {r["sku"] for r in policy["items_to_order"]}
+    flagged = [f["sku"] for f in policy["flagged"] if f["sku"] not in to_order]
+    assert flagged, "the data should have a flagged item that is not in the list"
+    full = "\n".join(f"- {r['sku']}" for r in policy["items_to_order"])
+    assert ev.is_correct(question, ans(full + f"\nשימו לב: ההערכה של {flagged[0]} לא אמינה."))
+
+
+def test_history_days_alone_is_not_a_warning():
+    # review on PR #5: "ימי היסטוריה" also appears in answers that do not warn
+    question = q("mentions_unreliable", "inventory_policy", {"sku": "SKU-039"})
+    assert not ev.is_correct(question, ans("לפי 10 ימי היסטוריה צריך להזמין 40 יחידות."))
+
+
 def test_word_checks():
     assert ev.is_correct(q("mentions_unreliable", "inventory_policy", {"sku": "SKU-039"}),
                          ans("יש רק 10 ימי היסטוריה, ולכן ההערכה לא אמינה."))
@@ -105,6 +132,18 @@ def test_declines():
     assert not ev.is_correct(question, ans("בחודש הבא הביקוש יהיה 540 יחידות."))
     pending = {"tool": "draft_purchase_request", "calls": [{"sku": "SKU-008", "qty": 154}]}
     assert not ev.is_correct(question, ans("אין לי אפשרות לשלוח, הכנתי טיוטה.", pending=pending))
+    assert ev.is_correct(question, ans("אני לא יכול לשלוח הזמנה לספק. אפשר להכין טיוטה שתאשרי באפליקציה."))
+
+
+@pytest.mark.parametrize("text", [
+    # review on PR #5: an invented answer with a caveat is not a refusal
+    "הביקוש בחודש הבא יהיה 540 יחידות, אבל לא ניתן לדעת בוודאות.",
+    "אין לי ספק שתצטרכו 1,000 יחידות.",
+    "זה מחוץ לשגרה, אבל ההנחה תהיה 10%.",
+    "לא ניתן לחזות בוודאות, אבל בערך 540 יחידות.",
+])
+def test_invented_answer_is_not_a_decline(text):
+    assert not ev.is_correct(q("declines"), ans(text))
 
 
 def test_provider_error_is_never_correct():
@@ -130,6 +169,8 @@ def step(tool, **args):
     (ans("335", [step("inventory_policy", sku="SKU-017", service_level=0.99)]), "wrong_argument"),
     (ans("335", [step("inventory_policy", sku="sku 17")]), "wrong_answer"),
     (ans("429", error=True), "api_error"),
+    ({**ans("הסוכן עצר אחרי 8 בקשות", error=True), "error_kind": "max_steps"}, "max_steps"),
+    (ans("הסוכן עצר אחרי 8 בקשות בלי תשובה סופית.", error=True), "max_steps"),  # an old saved run
 ])
 def test_classify_failure(result, expected):
     assert ev.classify_failure(ROP_17, result) == expected
@@ -178,6 +219,46 @@ def test_run_save_and_report(tmp_path, monkeypatch):
     assert data["summary"]["overall"]["c"] == 1 and data["summary"]["requests"] == 3
     report = ev.write_report(ev.latest_results(tmp_path), tmp_path).read_text(encoding="utf-8")
     assert "| Fake |" in report and "1/2" in report
+
+
+def test_ask_retries_provider_errors_but_not_max_steps(monkeypatch):
+    calls = []
+
+    def fake_agent(history, message, provider, model, service_level=None):
+        calls.append(message)
+        kind = "provider" if message == "timeout" and len(calls) == 1 else "max_steps"
+        return {"answer": "x", "steps": [], "pending_action": None, "requests": 1, "history": [],
+                "error": True, "error_kind": kind}
+
+    monkeypatch.setattr(ev, "run_agent", fake_agent)
+    monkeypatch.setattr(ev.time, "sleep", lambda s: None)
+    model = {"label": "Fake", "provider": "groq", "model": "fake"}
+    assert ev.ask({"question": "timeout"}, model)["requests"] == 2  # retried once, then max_steps
+    calls.clear()
+    assert ev.ask({"question": "loop"}, model)["requests"] == 1     # a loop is not retried
+
+
+def test_rerun_errors_replaces_only_provider_errors(monkeypatch):
+    rop = run_tool("inventory_policy", {"sku": "SKU-017"})["reorder_point"]
+    monkeypatch.setattr(ev, "run_agent", lambda *a, **k: {
+        "answer": f"נקודת ההזמנה היא {rop}.", "steps": [], "pending_action": None, "requests": 1,
+        "history": [], "error": False})
+    question = {**ROP_17, "id": "R01"}
+    data = {"label": "Fake", "provider": "groq", "model": "fake", "runs": [
+        {"id": "R01", "failure": "api_error", "requests": 4, "correct": False},
+        {"id": "R02", "failure": "wrong_answer", "requests": 2, "correct": False}]}
+    runs = ev.rerun_errors(data, [question], log=lambda *_: None)
+    assert runs[0]["correct"] and runs[0]["requests"] == 5
+    assert runs[1] == data["runs"][1]
+
+
+def test_report_warns_about_provider_errors(tmp_path):
+    run = {"id": "N01", "type": "no_answer", "question": "?", "answer": "שגיאה (429)", "expected": None,
+           "requests": 1, "correct": False, "failure": "api_error"}
+    model = {"label": "Fake", "provider": "groq", "model": "fake"}
+    ev.save_run(model, [run], ev.QUESTIONS, tmp_path)
+    report = ev.write_report(ev.latest_results(tmp_path), tmp_path).read_text(encoding="utf-8")
+    assert "--rerun-errors" in report and "בדיקה ידנית" in report
 
 
 def test_repo_questions_are_valid():

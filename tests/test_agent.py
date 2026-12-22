@@ -72,13 +72,13 @@ def test_stops_after_max_steps(fake):
     loop = [_reply(tool_calls=[_tool_call("get_stock", {"sku": "SKU-001"})]) for _ in range(config.MAX_STEPS)]
     fake(loop)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
-    assert r["requests"] == config.MAX_STEPS and r["error"]
+    assert r["requests"] == config.MAX_STEPS and r["error"] and r["error_kind"] == "max_steps"
 
 
 def test_missing_key_is_a_message(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
-    assert r["error"] and "GROQ_API_KEY" in r["answer"] and r["requests"] == 0
+    assert r["error"] and r["error_kind"] == "config" and "GROQ_API_KEY" in r["answer"] and r["requests"] == 0
 
 
 def test_history_is_kept_for_next_turn(fake):

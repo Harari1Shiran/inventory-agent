@@ -32,9 +32,9 @@ SYSTEM_PROMPT = """\
 """
 
 
-def _error_answer(message: str, steps: list, requests: int, history: list) -> dict:
+def _error_answer(message: str, steps: list, requests: int, history: list, kind: str = "provider") -> dict:
     return {"answer": message, "steps": steps, "pending_action": None,
-            "requests": requests, "history": history, "error": True}
+            "requests": requests, "history": history, "error": True, "error_kind": kind}
 
 
 def _assistant_message(msg) -> dict:
@@ -71,6 +71,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
       "requests": int,               # model requests sent (M, for the evaluation budget)
       "history": [...],              # history + this turn, to pass to the next call
       "error": bool,                 # True when the answer is an error message
+      "error_kind": str,             # only with error: "provider" (429, timeout...), "config", "max_steps"
     }
     """
     steps: list[dict] = []
@@ -78,12 +79,12 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
     new_history = list(history) + [{"role": "user", "content": user_message}]
 
     if provider not in config.PROVIDERS:
-        return _error_answer(f"ספק לא מוכר: {provider}", steps, requests, new_history)
+        return _error_answer(f"ספק לא מוכר: {provider}", steps, requests, new_history, "config")
     key = config.api_key(provider)
     if not key:
         env = config.PROVIDERS[provider]["key_env"]
         return _error_answer(f"חסר מפתח API לספק {provider}. מוסיפים את {env} לקובץ .env.",
-                             steps, requests, new_history)
+                             steps, requests, new_history, "config")
 
     client = OpenAI(base_url=config.PROVIDERS[provider]["base_url"], api_key=key, timeout=60)
 
@@ -147,7 +148,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
     answer = f"הסוכן עצר אחרי {config.MAX_STEPS} בקשות בלי תשובה סופית. מנסים לשאול שאלה ממוקדת יותר."
     new_history.append({"role": "assistant", "content": answer})
     return {"answer": answer, "steps": steps, "pending_action": None,
-            "requests": requests, "history": new_history, "error": True}
+            "requests": requests, "history": new_history, "error": True, "error_kind": "max_steps"}
 
 
 def execute_pending(pending_action: dict) -> list[dict]:

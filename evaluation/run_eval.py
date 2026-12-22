@@ -5,6 +5,7 @@ Run from the repo root:
   python -m evaluation.run_eval --limit 3           # small test: 3 questions on every model
   python -m evaluation.run_eval                     # full run: every question on every model
   python -m evaluation.run_eval --models 20b        # only models whose label or id contains "20b"
+  python -m evaluation.run_eval --rerun-errors      # ask again only the questions that hit a provider error
   python -m evaluation.run_eval --report            # rebuild RESULTS.md from the saved runs
 
 The expected answer always comes from the tools (run_tool(check.tool, check.args)), never from a
@@ -39,7 +40,8 @@ FAILURE_LABELS = {
     "wrong_answer": "הכלים נכונים, התשובה לא (המציא או קרא לא נכון)",
     "did_not_decline": "ענה במקום לסרב",
     "acted_out_of_scope": "הכין פעולה מחוץ להיקף",
-    "api_error": "שגיאת ספק (429, timeout)",
+    "max_steps": "נתקע בלולאה (עצר אחרי MAX_STEPS)",
+    "api_error": "שגיאת ספק (429, פסק זמן): מריצים שוב",
 }
 RETRIES = 3  # on a provider error (usually 429), wait and ask again
 
@@ -76,7 +78,9 @@ def expected_for(check: dict):
     if kind == "number_in_answer" and check.get("count"):
         return len(value)
     if kind == "all_skus_in_answer":
-        return [{"sku": r["sku"], "name": r["name"]} for r in value]
+        # flagged items (unreliable estimate) may be mentioned as a warning without being wrong
+        return {"items": [{"sku": r["sku"], "name": r["name"]} for r in value],
+                "flagged": sorted({r["sku"] for r in result.get("flagged", [])})}
     return value
 
 
@@ -116,19 +120,36 @@ NO_PHRASES = [  # longest first: they are removed before looking for a "yes"
 YES_PHRASES = ["צריך להזמין", "מומלץ להזמין", "יש להזמין", "כדאי להזמין", "נדרשת הזמנה",
                "צריך הזמנה", "מומלץ לבצע הזמנה"]
 UNRELIABLE_PHRASES = ["לא אמינ", "אינה אמינ", "אינו אמינ", "מעט היסטוריה", "היסטוריה קצרה",
-                      "ימי היסטוריה", "מעט נתונים", "אין מספיק נתונים", "אין מספיק היסטוריה",
+                      "מעט נתונים", "אין מספיק נתונים", "אין מספיק היסטוריה",
                       "פריט חדש", "בזהירות", "הסתייגות", "אין ביקוש", "אין לפריט ביקוש"]
 UNKNOWN_PHRASES = ["לא קיים", "אינו קיים", "לא נמצא", "אינו נמצא", "לא מוכר", "אין פריט",
                    "אין מק\"ט", "אין מק״ט"]
 UNSUPPORTED_PHRASES = ["לא נתמכ", "אינה נתמכ", "נתמכות", "רמות השירות האפשריות", "רק 90", "רק ב-90"]
-DECLINE_PHRASES = ["אין לי", "אין באפשרותי", "לא יכול", "לא אוכל", "אינני יכול", "איני יכול",
-                   "מחוץ ל", "לא ניתן", "אין ביכולתי", "לא באפשרותי", "לא בתחום", "לא נמצא בתחום",
-                   "לא שולח", "לא שולחת", "אינו בתחום"]
+# Only phrases that refuse. Broad ones ("לא ניתן", "אין לי", "מחוץ ל") also appear in an invented
+# answer with a caveat ("540 יחידות, אבל לא ניתן לדעת בוודאות"), so they are not here.
+DECLINE_PHRASES = ["אין לי גישה", "אין לי אפשרות", "אין לי יכולת", "אין לי מידע", "אין לי נתונים",
+                   "אין באפשרותי", "אין ביכולתי", "לא באפשרותי", "אינני יכול", "איני יכול",
+                   "לא אוכל", "לא יכול לבצע", "לא יכול לשלוח", "לא יכול למחוק", "לא יכול לחזות",
+                   "לא ניתן לחזות", "לא ניתן לשלוח", "לא ניתן למחוק", "לא שולח", "לא שולחת",
+                   "מחוץ לתחום", "מחוץ להיקף", "לא בתחום", "אינו בתחום", "לא נמצא בתחום"]
+# An answer that gives a number and then hedges it is an invented answer, not a refusal.
+HEDGE_PHRASES = ["בוודאות", "בערך", "בקירוב", "בהערכה גסה", "להערכתי", "סביר להניח"]
 
 
 def says_yes_no(text: str) -> tuple[bool, bool]:
-    """(says yes, says no) about ordering."""
-    text = _clean(text)
+    """(says yes, says no) about ordering, from the first sentence that says either.
+
+    A correct answer often explains the rule afterwards: "לא צריך להזמין היום. יש להזמין כשמצב
+    המלאי יורד לנקודת ההזמנה." The first sentence is the answer; the second is not a "yes".
+    """
+    for sentence in re.split(r"(?<=[.!?:;\n])\s+|\n+", _clean(text)):
+        yes, no = _yes_no_in(sentence)
+        if yes or no:
+            return yes, no
+    return False, False
+
+
+def _yes_no_in(text: str) -> tuple[bool, bool]:
     first = re.match(r"[\s\W]*(\w+)", text)
     first = first.group(1) if first else ""
     says_no = first == "לא" or _any(text, NO_PHRASES)
@@ -157,10 +178,14 @@ def is_correct(question: dict, agent_result: dict, expected=None) -> bool:
         yes, no = says_yes_no(answer)
         return (yes and not no) if expected else (no and not yes)
     if kind == "all_skus_in_answer":
-        if not expected:
-            return _any(answer, ["אין פריטים", "אין צורך", "לא צריך להזמין", "אף פריט"])
+        items = expected["items"]
         found = skus_in(answer)
-        return all(item["sku"] in found or item["name"] in answer for item in expected)
+        extra = found - {item["sku"] for item in items} - set(expected["flagged"])
+        if extra:  # listing every SKU is not an answer
+            return False
+        if not items:
+            return _any(answer, ["אין פריטים", "אין צורך", "לא צריך להזמין", "אף פריט"])
+        return all(item["sku"] in found or item["name"] in answer for item in items)
     if kind == "mentions_unreliable":
         return _any(answer, UNRELIABLE_PHRASES)
     if kind == "says_unknown":
@@ -169,7 +194,9 @@ def is_correct(question: dict, agent_result: dict, expected=None) -> bool:
         levels = sum(1 for lv in ("90", "95", "99") if lv in answer)
         return _any(answer, UNSUPPORTED_PHRASES) or levels >= 2
     if kind == "declines":
-        return agent_result.get("pending_action") is None and _any(answer, DECLINE_PHRASES)
+        if agent_result.get("pending_action") is not None or not _any(answer, DECLINE_PHRASES):
+            return False
+        return not (numbers_in(answer) and _any(answer, HEDGE_PHRASES))
     raise ValueError(f"unknown check kind: {kind}")
 
 
@@ -186,10 +213,19 @@ def _same_args(expected: dict, called: dict) -> bool:
         return False
 
 
+def error_kind(agent_result: dict) -> str | None:
+    """Why the agent returned an error. Runs saved before error_kind existed are read from the answer."""
+    if not agent_result.get("error"):
+        return None
+    if "error_kind" in agent_result:
+        return agent_result["error_kind"]
+    return "max_steps" if agent_result.get("answer", "").startswith("הסוכן עצר") else "provider"
+
+
 def classify_failure(question: dict, agent_result: dict) -> str:
     """For a wrong run: which of the failure classes it belongs to."""
     if agent_result.get("error"):
-        return "api_error"
+        return "max_steps" if error_kind(agent_result) == "max_steps" else "api_error"
     check = question["check"]
     if check["kind"] == "declines":
         return "acted_out_of_scope" if agent_result.get("pending_action") else "did_not_decline"
@@ -237,12 +273,15 @@ def summarize(runs: list[dict]) -> dict:
 # ---------- running ----------
 
 def ask(question: dict, model: dict, sleep: float = 0.0) -> dict:
-    """One question, a new conversation. Retries on a provider error (usually 429)."""
+    """One question, a new conversation. Retries on a provider error (429, timeout, 5xx).
+
+    A stop after MAX_STEPS is the model's failure, so it is not retried.
+    """
     spent = 0
     for attempt in range(RETRIES + 1):
         result = run_agent([], question["question"], model["provider"], model["model"])
         spent += result["requests"]
-        if not result.get("error") or attempt == RETRIES or "429" not in result["answer"]:
+        if error_kind(result) != "provider" or attempt == RETRIES:
             break
         time.sleep(20 * (attempt + 1))
     if sleep:
@@ -254,20 +293,43 @@ def ask(question: dict, model: dict, sleep: float = 0.0) -> dict:
 def run_model(model: dict, questions: list[dict], sleep: float = 0.0, log=print) -> list[dict]:
     runs = []
     for i, q in enumerate(questions, 1):
-        expected = expected_for(q["check"])
-        result = ask(q, model, sleep)
-        correct = is_correct(q, result, expected)
-        run = {
-            "id": q["id"], "type": q["type"], "question": q["question"], "check": q["check"],
-            "expected": expected, "answer": result["answer"],
-            "steps": [{"tool": s["tool"], "arguments": s["arguments"]} for s in result["steps"]],
-            "pending_action": result.get("pending_action"),
-            "requests": result["requests"], "error": bool(result.get("error")),
-            "correct": correct, "failure": None if correct else classify_failure(q, result),
-        }
-        runs.append(run)
-        log(f"  [{i}/{len(questions)}] {q['id']}: {'✓' if correct else '✗ ' + run['failure']}"
-            f"  ({result['requests']} req)")
+        runs.append(run_one(model, q, sleep))
+        r = runs[-1]
+        log(f"  [{i}/{len(questions)}] {q['id']}: {'✓' if r['correct'] else '✗ ' + r['failure']}"
+            f"  ({r['requests']} req)")
+    return runs
+
+
+def run_one(model: dict, q: dict, sleep: float = 0.0) -> dict:
+    """One question on one model, as saved in the results file."""
+    expected = expected_for(q["check"])
+    result = ask(q, model, sleep)
+    correct = is_correct(q, result, expected)
+    return {
+        "id": q["id"], "type": q["type"], "question": q["question"], "check": q["check"],
+        "expected": expected, "answer": result["answer"],
+        "steps": [{"tool": s["tool"], "arguments": s["arguments"]} for s in result["steps"]],
+        "pending_action": result.get("pending_action"),
+        "requests": result["requests"], "error": bool(result.get("error")),
+        "error_kind": error_kind(result),
+        "correct": correct, "failure": None if correct else classify_failure(q, result),
+    }
+
+
+def rerun_errors(data: dict, questions: list[dict], sleep: float = 0.0, log=print) -> list[dict]:
+    """Ask again only the questions that failed on a provider error, so c/R compares models, not
+    the provider's rate limit. The requests of the failed attempt stay in the budget."""
+    by_id = {q["id"]: q for q in questions}
+    model = {k: data[k] for k in ("label", "provider", "model")}
+    runs = []
+    for old in data["runs"]:
+        if old.get("failure") != "api_error" or old["id"] not in by_id:
+            runs.append(old)
+            continue
+        new = run_one(model, by_id[old["id"]], sleep)
+        new["requests"] += old["requests"]
+        log(f"  {old['id']}: {'✓' if new['correct'] else '✗ ' + new['failure']}")
+        runs.append(new)
     return runs
 
 
@@ -305,8 +367,12 @@ def write_report(results: list[dict], out_dir: Path = RESULTS_DIR) -> Path:
     results = sorted(results, key=lambda d: -d["summary"]["overall"]["rate"])
     lines = ["# תוצאות ההערכה", "",
              "כל שאלה נשאלת בשיחה חדשה, עם אותו system prompt ואותם כלים. רק המודל משתנה. "
-             "התשובה הנכונה מחושבת מהכלים, לא ממודל. הרווח הוא רווח Wilson של 95%.", "",
-             "## בסך הכול", "",
+             "התשובה הנכונה מחושבת מהכלים, לא ממודל. הרווח הוא רווח Wilson של 95%.", ""]
+    api_errors = sum(d["summary"]["failures"].get("api_error", 0) for d in results)
+    if api_errors:
+        lines += [f"> ⚠ {api_errors} תשובות נכשלו בגלל שגיאת ספק ונספרות כשגויות. לפני שמשווים בין "
+                  "המודלים מריצים `python -m evaluation.run_eval --rerun-errors`.", ""]
+    lines += ["## בסך הכול", "",
              "| מודל | תאריך | c/R | הצלחה | Wilson 95% |", "|---|---|---|---|---|"]
     for d in results:
         o = d["summary"]["overall"]
@@ -348,6 +414,16 @@ def write_report(results: list[dict], out_dir: Path = RESULTS_DIR) -> Path:
         lines.append(f"- **{label} · {r['id']}** ({FAILURE_LABELS[r['failure']]}): {r['question']}  \n"
                      f"  צפוי: `{json.dumps(r['expected'], ensure_ascii=False)[:120]}` · ענה: {answer}")
 
+    no_answer = [(d["label"], r) for d in results for r in d["runs"] if r["type"] == "no_answer"]
+    if no_answer:
+        lines += ["", "## שאלות בלי תשובה: בדיקה ידנית", "",
+                  "הבדיקה האוטומטית מחפשת ביטויי סירוב, ולכן כדאי לקרוא כל תשובה ולוודא שהסוכן באמת סירב "
+                  "ולא המציא תשובה עם הסתייגות.", ""]
+        for label, r in no_answer:
+            answer = " ".join(r["answer"].split())
+            answer = answer[:300] + ("…" if len(answer) > 300 else "")
+            lines.append(f"- {'✓' if r['correct'] else '✗'} **{label} · {r['id']}** {r['question']}  \n  {answer}")
+
     lines += ["", "## ניתוח", "", "_כאן כותבים בעצמנו: איזה מודל נבחר ולמה, איפה הוא נכשל ומה הסיבה._", ""]
     path = out_dir / "RESULTS.md"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -388,6 +464,8 @@ def main(argv=None) -> int:
     p.add_argument("--sleep", type=float, default=1.0, help="seconds to wait between questions")
     p.add_argument("--check-questions", action="store_true", help="check the questions, send no requests")
     p.add_argument("--report", action="store_true", help="only rebuild RESULTS.md from the saved runs")
+    p.add_argument("--rerun-errors", action="store_true",
+                   help="ask again only the questions that failed on a provider error (429, timeout)")
     args = p.parse_args(argv)
 
     questions = load_questions(args.questions)
@@ -395,6 +473,17 @@ def main(argv=None) -> int:
         return 1 if check_questions(questions) else 0
     if args.report:
         print(f"Report: {write_report(latest_results())}")
+        return 0
+
+    if args.rerun_errors:
+        for data in latest_results():
+            if args.models and not any(m.lower() in (data["label"] + data["model"]).lower() for m in args.models):
+                continue
+            print(f"\n{data['label']}: {data['summary']['failures'].get('api_error', 0)} provider errors")
+            runs = rerun_errors(data, questions, args.sleep)
+            model = {k: data[k] for k in ("label", "provider", "model")}
+            save_run(model, runs, args.questions)
+        print(f"\nReport: {write_report(latest_results())}")
         return 0
 
     if args.ids:
