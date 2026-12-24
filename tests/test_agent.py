@@ -72,13 +72,39 @@ def test_stops_after_max_steps(fake):
     loop = [_reply(tool_calls=[_tool_call("get_stock", {"sku": "SKU-001"})]) for _ in range(config.MAX_STEPS)]
     fake(loop)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
-    assert r["requests"] == config.MAX_STEPS and r["error"]
+    assert r["requests"] == config.MAX_STEPS and r["error"] and r["error_kind"] == "max_steps"
+
+
+def _status_error(status, body):
+    """An APIStatusError as the openai client raises it, without a real HTTP response."""
+    from openai import APIStatusError
+    e = APIStatusError.__new__(APIStatusError)
+    Exception.__init__(e, "error")
+    e.status_code, e.body = status, body
+    e.code = body.get("error", {}).get("code")
+    return e
+
+
+@pytest.mark.parametrize("body,kind", [
+    ({"error": {"code": "tool_use_failed", "message": "parameters for tool get_stock did not match schema"}},
+     "invalid_tool_call"),
+    ({"error": {"code": "something_else"}}, "provider"),
+])
+def test_bad_request_kinds(monkeypatch, body, kind):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    def create(**kwargs):
+        raise _status_error(400, body)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(agent_module, "OpenAI", lambda **kw: client)
+    r = agent_module.run_agent([], "שאלה", "groq", "m")
+    assert r["error"] and r["error_kind"] == kind and "Traceback" not in r["answer"]
 
 
 def test_missing_key_is_a_message(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
-    assert r["error"] and "GROQ_API_KEY" in r["answer"] and r["requests"] == 0
+    assert r["error"] and r["error_kind"] == "config" and "GROQ_API_KEY" in r["answer"] and r["requests"] == 0
 
 
 def test_history_is_kept_for_next_turn(fake):

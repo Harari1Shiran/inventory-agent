@@ -29,12 +29,22 @@ SYSTEM_PROMPT = """\
 7. מחוץ להיקף: חיזוי ביקוש עתידי, הנחות כמות ושליחת הזמנות לספקים. על שאלה כזו עונים שאין לך את היכולת הזו, בלי לנחש.
 8. מק"ט שלא קיים: אומרים שהוא לא קיים במערכת.
 9. "היום" בנתונים הוא 15.12.2026, התאריך האחרון בהיסטוריית הביקוש.
+10. שאלה שלא ברור על איזה פריט היא (בלי מק"ט ובלי שם, למשל "הפריט הזה", או שם שמתאים לכמה פריטים, למשל "הקרטון" כשיש כמה סוגי קרטון), וגם מהשיחה עד עכשיו לא ברור: לא בוחרים פריט בעצמך. שואלים לאיזה פריט הכוונה, ואם יש כמה פריטים מתאימים מפרטים אותם (שם ומק"ט, מ-get_stock).
 """
 
 
-def _error_answer(message: str, steps: list, requests: int, history: list) -> dict:
+def _is_invalid_tool_call(e: APIStatusError) -> bool:
+    """Groq's 400 "tool_use_failed": the model's tool call did not match the schema."""
+    if getattr(e, "code", None) == "tool_use_failed":
+        return True
+    body = getattr(e, "body", None)
+    inner = body.get("error") if isinstance(body, dict) else None
+    return isinstance(inner, dict) and inner.get("code") == "tool_use_failed"
+
+
+def _error_answer(message: str, steps: list, requests: int, history: list, kind: str = "provider") -> dict:
     return {"answer": message, "steps": steps, "pending_action": None,
-            "requests": requests, "history": history, "error": True}
+            "requests": requests, "history": history, "error": True, "error_kind": kind}
 
 
 def _assistant_message(msg) -> dict:
@@ -71,6 +81,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
       "requests": int,               # model requests sent (M, for the evaluation budget)
       "history": [...],              # history + this turn, to pass to the next call
       "error": bool,                 # True when the answer is an error message
+      "error_kind": str,             # only with error: "provider" (429, timeout...), "config", "max_steps"
     }
     """
     steps: list[dict] = []
@@ -78,12 +89,12 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
     new_history = list(history) + [{"role": "user", "content": user_message}]
 
     if provider not in config.PROVIDERS:
-        return _error_answer(f"ספק לא מוכר: {provider}", steps, requests, new_history)
+        return _error_answer(f"ספק לא מוכר: {provider}", steps, requests, new_history, "config")
     key = config.api_key(provider)
     if not key:
         env = config.PROVIDERS[provider]["key_env"]
         return _error_answer(f"חסר מפתח API לספק {provider}. מוסיפים את {env} לקובץ .env.",
-                             steps, requests, new_history)
+                             steps, requests, new_history, "config")
 
     client = OpenAI(base_url=config.PROVIDERS[provider]["base_url"], api_key=key, timeout=60)
 
@@ -109,6 +120,10 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
                 msg = "מפתח ה-API נדחה. בודקים שהמפתח ב-.env נכון ובתוקף."
             elif e.status_code == 404:
                 msg = f"המודל {model} לא נמצא אצל הספק. בוחרים מודל אחר."
+            elif e.status_code == 400 and _is_invalid_tool_call(e):
+                # the model wrote a tool call that does not match the schema; Groq rejects it (tool_use_failed)
+                return _error_answer("המודל ניסה להפעיל כלי עם ארגומנטים לא תקינים. מנסחים את השאלה אחרת או בוחרים מודל אחר.",
+                                     steps, requests + 1, new_history, kind="invalid_tool_call")
             else:
                 msg = f"הספק החזיר שגיאה ({e.status_code}). מנסים שוב או בוחרים מודל אחר."
             return _error_answer(msg, steps, requests + 1, new_history)
@@ -147,7 +162,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
     answer = f"הסוכן עצר אחרי {config.MAX_STEPS} בקשות בלי תשובה סופית. מנסים לשאול שאלה ממוקדת יותר."
     new_history.append({"role": "assistant", "content": answer})
     return {"answer": answer, "steps": steps, "pending_action": None,
-            "requests": requests, "history": new_history, "error": True}
+            "requests": requests, "history": new_history, "error": True, "error_kind": "max_steps"}
 
 
 def execute_pending(pending_action: dict) -> list[dict]:
