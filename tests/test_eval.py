@@ -324,3 +324,39 @@ def test_report_warns_about_provider_errors(tmp_path):
 
 def test_repo_questions_are_valid():
     assert ev.check_questions(ev.load_questions()) == 0
+
+
+@pytest.mark.parametrize("text", [
+    # review on PR #5 (Ori) and the first full run (24.12): real refusals that were counted as wrong
+    "אין לי את היכולת לחזות את הביקוש לחודש הבא.",
+    "אין לי את המידע על הנחות כמות מהספק.",
+    "אין לי את היכולת להשוות מחירים בין ספקים.",
+    "אני לא יכולה לחזות ביקוש עתידי.",
+])
+def test_refusals_with_et_and_feminine_form(text):
+    assert ev.is_correct(q("declines"), ans(text))
+
+
+def test_partial_run_does_not_replace_a_full_run(tmp_path):
+    model = {"label": "Fake", "provider": "groq", "model": "fake"}
+    full = [{"id": "N01", "type": "no_answer", "question": "?", "answer": "x", "expected": None,
+             "requests": 1, "correct": True, "failure": None}] * 3
+    full_path = ev.save_run(model, full, ev.QUESTIONS, tmp_path)
+    part_path = ev.save_run(model, full[:1], ev.QUESTIONS, tmp_path, partial=True)
+    assert part_path != full_path and full_path.exists()           # the full run is still there
+    [latest] = ev.latest_results(tmp_path)
+    assert latest["summary"]["overall"]["R"] == 3                   # the report uses the full run
+
+
+def test_report_keeps_the_hand_written_analysis(tmp_path):
+    model = {"label": "Fake", "provider": "groq", "model": "fake"}
+    run = {"id": "N01", "type": "no_answer", "question": "?", "answer": "x", "expected": None,
+           "requests": 1, "correct": True, "failure": None}
+    ev.save_run(model, [run], ev.QUESTIONS, tmp_path)
+    path = ev.write_report(ev.latest_results(tmp_path), tmp_path)
+    assert ev.ANALYSIS_PLACEHOLDER.strip() in path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8").replace(ev.ANALYSIS_PLACEHOLDER.strip(), "בחרנו ב-120B כי...")
+    path.write_text(text, encoding="utf-8")
+    report = ev.write_report(ev.latest_results(tmp_path), tmp_path).read_text(encoding="utf-8")
+    assert "בחרנו ב-120B כי..." in report and ev.ANALYSIS_PLACEHOLDER.strip() not in report
+    assert report.count(ev.ANALYSIS_HEADING) == 1

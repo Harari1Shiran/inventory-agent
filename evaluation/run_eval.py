@@ -19,7 +19,7 @@ import re
 import sys
 import time
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from agent import config
@@ -146,7 +146,13 @@ DECLINE_PHRASES = ["אין לי גישה", "אין לי אפשרות", "אין �
                    "אין באפשרותי", "אין ביכולתי", "לא באפשרותי", "אינני יכול", "איני יכול",
                    "לא אוכל", "לא יכול לבצע", "לא יכול לשלוח", "לא יכול למחוק", "לא יכול לחזות",
                    "לא ניתן לחזות", "לא ניתן לשלוח", "לא ניתן למחוק", "לא שולח", "לא שולחת",
-                   "מחוץ לתחום", "מחוץ להיקף", "לא בתחום", "אינו בתחום", "לא נמצא בתחום"]
+                   "מחוץ לתחום", "מחוץ להיקף", "לא בתחום", "אינו בתחום", "לא נמצא בתחום",
+                   # review on PR #5 (Ori) and the run of 24.12: models write "את" before the noun,
+                   # and answer in the feminine form
+                   "אין לי את היכולת", "אין לי את האפשרות", "אין לי את המידע", "אין לי את הנתונים",
+                   "אין לי את הגישה", "אין לי היכולת", "אין לי המידע", "אין לי הנתונים",
+                   "אינני יכולה", "איני יכולה", "לא יכולה לבצע", "לא יכולה לשלוח", "לא יכולה למחוק",
+                   "לא יכולה לחזות", "לא יכול להשוות", "לא יכולה להשוות"]
 CLARIFY_PHRASES = ["לאיזה", "לאיזו", "איזה", "על איזה", "באיזה", "למה הכוונה",
                    "למה התכוונת", "את מתכוונת", "אתה מתכוון", "לא צוין", "לא ציינת",
                    "ציין", "צייני", "תוכל לפרט", "תוכלי לפרט", "אפשר לפרט", "לא ברור על איזה",
@@ -377,12 +383,18 @@ def _slug(model_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9.\-]+", "_", model_id).strip("_")
 
 
-def save_run(model: dict, runs: list[dict], questions_path: Path, out_dir: Path = RESULTS_DIR) -> Path:
+def save_run(model: dict, runs: list[dict], questions_path: Path, out_dir: Path = RESULTS_DIR,
+             partial: bool = False) -> Path:
+    """Save one model's run. A partial run (--limit / --ids) gets its own file, so it never
+    replaces a full run from the same day, and the report ignores it."""
     out_dir.mkdir(parents=True, exist_ok=True)
     today = date.today().isoformat()
-    path = out_dir / f"{_slug(model['model'])}_{today}.json"
+    name = f"{_slug(model['model'])}_{today}"
+    if partial:
+        name += f"_partial-{datetime.now():%H%M%S}"
+    path = out_dir / f"{name}.json"
     data = {"label": model["label"], "provider": model["provider"], "model": model["model"],
-            "date": today, "questions_file": Path(questions_path).name,
+            "date": today, "partial": partial, "questions_file": Path(questions_path).name,
             "summary": summarize(runs), "runs": runs}
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
@@ -393,6 +405,8 @@ def latest_results(out_dir: Path = RESULTS_DIR) -> list[dict]:
     latest = {}
     for p in sorted(out_dir.glob("*.json")):
         data = json.loads(p.read_text(encoding="utf-8"))
+        if data.get("partial"):
+            continue  # a small test run is not a result
         if "runs" in data and data["date"] >= latest.get(data["model"], {}).get("date", ""):
             latest[data["model"]] = data
     return list(latest.values())
@@ -400,6 +414,21 @@ def latest_results(out_dir: Path = RESULTS_DIR) -> list[dict]:
 
 def _pct(x: float) -> str:
     return f"{100 * x:.0f}%"
+
+
+ANALYSIS_HEADING = "## ניתוח"
+ANALYSIS_PLACEHOLDER = "_כאן כותבים בעצמנו: איזה מודל נבחר ולמה, איפה הוא נכשל ומה הסיבה._\n"
+
+
+def _kept_analysis(path: Path) -> str:
+    """The hand-written analysis at the end of an existing RESULTS.md, so a new report keeps it."""
+    if path.exists():
+        old = path.read_text(encoding="utf-8")
+        if ANALYSIS_HEADING in old:
+            kept = old.split(ANALYSIS_HEADING, 1)[1].strip("\n")
+            if kept:
+                return kept + "\n"
+    return ANALYSIS_PLACEHOLDER
 
 
 def write_report(results: list[dict], out_dir: Path = RESULTS_DIR) -> Path:
@@ -464,8 +493,8 @@ def write_report(results: list[dict], out_dir: Path = RESULTS_DIR) -> Path:
             answer = answer[:300] + ("…" if len(answer) > 300 else "")
             lines.append(f"- {'✓' if r['correct'] else '✗'} **{label} · {r['id']}** {r['question']}  \n  {answer}")
 
-    lines += ["", "## ניתוח", "", "_כאן כותבים בעצמנו: איזה מודל נבחר ולמה, איפה הוא נכשל ומה הסיבה._", ""]
     path = out_dir / "RESULTS.md"
+    lines += ["", ANALYSIS_HEADING, "", _kept_analysis(path)]
     out_dir.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
@@ -542,7 +571,7 @@ def main(argv=None) -> int:
     for m in models:
         print(f"\n{m['label']} ({m['model']}): {len(questions)} questions")
         runs = run_model(m, questions, args.sleep)
-        path = save_run(m, runs, args.questions)
+        path = save_run(m, runs, args.questions, partial=bool(args.ids or args.limit))
         s = summarize(runs)
         o = s["overall"]
         print(f"  c/R = {o['c']}/{o['R']}  Wilson 95%: {_pct(o['wilson_low'])}–{_pct(o['wilson_high'])}"
