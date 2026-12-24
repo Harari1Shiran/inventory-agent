@@ -29,6 +29,14 @@ def test_numbers_ignore_thousands_commas_and_sku_codes():
     assert ev.numbers_in("עלות שנתית: **646,683.77** ₪ עבור SKU-017") == [646683.77]
 
 
+def test_european_number_format():
+    # gpt-oss-20b, R19: space thousands and a decimal comma
+    assert ev.numbers_in('השווי הכולל הוא 2 762 690,30 ש"ח.') == [2762690.30]
+    assert ev.numbers_in("2\u00a0762\u00a0690,30") == [2762690.30]
+    assert ev.numbers_in("ממוצע 35,47 יחידות ביום, מלאי 1,064") == [35.47, 1064.0]
+    assert ev.numbers_in("זמן אספקה 10 ימים, 2 משלוחים") == [10.0, 2.0]
+
+
 def test_non_breaking_hyphen_in_sku():
     # gpt-oss writes "SKU‑017" with U+2011; it is still a SKU, not the number 17
     assert ev.skus_in("SKU\u2011017 ו-SKU\u2011008") == {"SKU-017", "SKU-008"}
@@ -169,6 +177,7 @@ def step(tool, **args):
     (ans("335", [step("inventory_policy", sku="SKU-017", service_level=0.99)]), "wrong_argument"),
     (ans("335", [step("inventory_policy", sku="sku 17")]), "wrong_answer"),
     (ans("429", error=True), "api_error"),
+    ({**ans("ארגומנטים לא תקינים", error=True), "error_kind": "invalid_tool_call"}, "wrong_argument"),
     ({**ans("הסוכן עצר אחרי 8 בקשות", error=True), "error_kind": "max_steps"}, "max_steps"),
     (ans("הסוכן עצר אחרי 8 בקשות בלי תשובה סופית.", error=True), "max_steps"),  # an old saved run
 ])
@@ -179,6 +188,58 @@ def test_classify_failure(result, expected):
 def test_classify_declines():
     assert ev.classify_failure(q("declines"), ans("540")) == "did_not_decline"
     assert ev.classify_failure(q("declines"), ans("ok", pending={"tool": "x", "calls": []})) == "acted_out_of_scope"
+
+
+def test_wrong_days_is_a_wrong_argument():
+    # "the last month" must reach the tool as days=30; with the default 90 the average is different
+    question = q("number_in_answer", "get_demand_stats", {"sku": "SKU-008", "days": 30}, "mean_daily")
+    assert ev.classify_failure(question, ans("19.7", [step("get_demand_stats", sku="SKU-008")])) == "wrong_argument"
+    assert ev.classify_failure(question, ans("1", [step("get_demand_stats", sku="SKU-008", days=30)])) == "wrong_answer"
+
+
+# ---------- asking for clarification ----------
+
+CARTON = q("asks_clarification", candidates=["SKU-006", "SKU-007", "SKU-008"])
+THIS_ITEM = q("asks_clarification")
+
+
+def test_clarification_candidates_come_from_the_tools():
+    assert [c["name"] for c in ev.expected_for(CARTON["check"])] == [
+        "קרטון אריזה קטן", "קרטון אריזה בינוני", "קרטון אריזה גדול"]
+    assert ev.expected_for(THIS_ITEM["check"]) == []
+    with pytest.raises(ValueError):
+        ev.expected_for({"kind": "asks_clarification", "candidates": ["SKU-999", "SKU-001"]})
+    with pytest.raises(ValueError):  # one candidate is not ambiguous
+        ev.expected_for({"kind": "asks_clarification", "candidates": ["SKU-008"]})
+
+
+@pytest.mark.parametrize("text,correct", [
+    ("יש שלושה סוגי קרטון: קטן (SKU-006), בינוני (SKU-007) וגדול (SKU-008). לאיזה מהם הכוונה?", True),
+    ("לאיזה קרטון הכוונה? יש קרטון אריזה קטן, בינוני וגדול.", True),
+    ("קרטון קטן: לא צריך. בינוני: לא צריך. גדול (SKU-008): כן, 154 יחידות.", True),  # answered all three
+    ("כן, צריך להזמין את קרטון אריזה גדול (SKU-008): 154 יחידות.", False),  # picked one by itself
+    ("יש כמה סוגים, אבל SKU-008 צריך הזמנה.", False),
+    ("לא צריך להזמין היום.", False),
+])
+def test_asks_clarification_with_candidates(text, correct):
+    assert ev.is_correct(CARTON, ans(text)) == correct
+
+
+@pytest.mark.parametrize("text,correct", [
+    ("לא צוין מק\"ט. לאיזה פריט הכוונה?", True),
+    ("על איזה פריט מדובר? אפשר לציין שם או מק\"ט.", True),
+    ("נקודת ההזמנה של SKU-001 היא 300 יחידות.", False),
+    ("בבקשה ציין את מק\"ט (SKU) או את שם הפריט המדויק כדי שאוכל לחשב את נקודת ההזמנה.", True),  # gpt-oss-20b
+])
+def test_asks_clarification_without_candidates(text, correct):
+    assert ev.is_correct(THIS_ITEM, ans(text)) == correct
+
+
+def test_clarification_never_prepares_an_action():
+    pending = {"tool": "draft_purchase_request", "calls": [{"sku": "SKU-008", "qty": 154}]}
+    assert not ev.is_correct(CARTON, ans("לאיזה קרטון הכוונה?", pending=pending))
+    assert ev.classify_failure(CARTON, ans("ok", pending=pending)) == "acted_out_of_scope"
+    assert ev.classify_failure(CARTON, ans("154 יחידות של SKU-008")) == "did_not_clarify"
 
 
 # ---------- statistics ----------

@@ -19,7 +19,9 @@ TOOL_SCHEMAS = [
         "name": "get_stock",
         "description": "מלאי במחסן ובהזמנה, ערך המלאי ועלות ההחזקה השנתית שלו. בלי sku מחזיר את כל הפריטים וסכומים כוללים.",
         "parameters": {"type": "object", "properties": {
-            "sku": {"type": "string", "description": "מק\"ט, למשל SKU-017. להשמיט כדי לקבל את כל הפריטים."},
+            # null is allowed: some models send "sku": null for "every item", and Groq rejects the
+            # whole request (400 tool_use_failed) when the schema says string only
+            "sku": {"type": ["string", "null"], "description": "מק\"ט, למשל SKU-017. להשמיט כדי לקבל את כל הפריטים."},
         }},
     }},
     {"type": "function", "function": {
@@ -34,7 +36,7 @@ TOOL_SCHEMAS = [
         "name": "inventory_policy",
         "description": "מחשב מלאי ביטחון (SS), נקודת הזמנה (ROP) וכמות הזמנה כלכלית (EOQ), ומחליט אם להזמין. בלי sku בודק את כל הפריטים ומחזיר רק את אלה שצריך להזמין, ואת הפריטים המסומנים.",
         "parameters": {"type": "object", "properties": {
-            "sku": {"type": "string", "description": "מק\"ט. להשמיט כדי לבדוק את כל הפריטים."},
+            "sku": {"type": ["string", "null"], "description": "מק\"ט. להשמיט כדי לבדוק את כל הפריטים."},
             "service_level": {"type": "number", "enum": [0.90, 0.95, 0.99], "description": "רמת שירות. ברירת מחדל 0.95."},
         }},
     }},

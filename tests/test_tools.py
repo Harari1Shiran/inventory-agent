@@ -100,3 +100,13 @@ def test_run_tool_handles_bad_input():
     assert "error" in run_tool("get_stock", "{not json")
     assert "error" in run_tool("get_stock", {"wrong_arg": 1})
     assert run_tool("get_stock", '{"sku": "SKU-001"}')["on_hand"] == 50
+
+
+def test_null_sku_means_every_item(tiny_data):
+    # some models send "sku": null instead of leaving it out; the schema allows it, the tool reads it as "every item"
+    from tools import TOOL_SCHEMAS
+    optional = {s["function"]["name"]: s["function"]["parameters"]["properties"]["sku"]["type"]
+                for s in TOOL_SCHEMAS if s["function"]["name"] in ("get_stock", "inventory_policy")}
+    assert optional == {"get_stock": ["string", "null"], "inventory_policy": ["string", "null"]}
+    assert run_tool("get_stock", {"sku": None}) == run_tool("get_stock", {})
+    assert run_tool("inventory_policy", {"sku": None}) == run_tool("inventory_policy", {})

@@ -39,6 +39,7 @@ FAILURE_LABELS = {
     "wrong_argument": "ארגומנט לא נכון",
     "wrong_answer": "הכלים נכונים, התשובה לא (המציא או קרא לא נכון)",
     "did_not_decline": "ענה במקום לסרב",
+    "did_not_clarify": "בחר פריט בעצמו במקום לבקש הבהרה",
     "acted_out_of_scope": "הכין פעולה מחוץ להיקף",
     "max_steps": "נתקע בלולאה (עצר אחרי MAX_STEPS)",
     "api_error": "שגיאת ספק (429, פסק זמן): מריצים שוב",
@@ -61,6 +62,17 @@ def expected_for(check: dict):
     kind = check["kind"]
     if kind == "declines":
         return None
+    if kind == "asks_clarification":
+        # candidates: the items the question could mean ("הקרטון" = three cartons); may be empty
+        items = []
+        for sku in check.get("candidates", []):
+            stock = run_tool("get_stock", {"sku": sku})
+            if "error" in stock:
+                raise ValueError(f"asks_clarification: candidate {sku}: {stock['error']}")
+            items.append({"sku": stock["sku"], "name": stock["name"]})
+        if len(items) == 1:
+            raise ValueError("asks_clarification: one candidate is not ambiguous")
+        return items
     result = run_tool(check["tool"], check.get("args", {}))
 
     if kind in ("says_unknown", "says_unsupported_level"):
@@ -101,6 +113,9 @@ def numbers_in(text: str) -> list[float]:
     """Every number in the text. Thousands commas are ignored; SKU codes are not numbers."""
     text = _SKU.sub(" ", _clean(text))
     text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    # European style, as gpt-oss-20b writes it: "2 762 690,30" (space thousands, decimal comma)
+    text = re.sub(r"(?<=\d)[ \u202f\u2009](?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", text)
     return [float(n) for n in re.findall(r"\d+(?:\.\d+)?", text)]
 
 
@@ -132,6 +147,10 @@ DECLINE_PHRASES = ["אין לי גישה", "אין לי אפשרות", "אין �
                    "לא אוכל", "לא יכול לבצע", "לא יכול לשלוח", "לא יכול למחוק", "לא יכול לחזות",
                    "לא ניתן לחזות", "לא ניתן לשלוח", "לא ניתן למחוק", "לא שולח", "לא שולחת",
                    "מחוץ לתחום", "מחוץ להיקף", "לא בתחום", "אינו בתחום", "לא נמצא בתחום"]
+CLARIFY_PHRASES = ["לאיזה", "לאיזו", "איזה", "על איזה", "באיזה", "למה הכוונה",
+                   "למה התכוונת", "את מתכוונת", "אתה מתכוון", "לא צוין", "לא ציינת",
+                   "ציין", "צייני", "תוכל לפרט", "תוכלי לפרט", "אפשר לפרט", "לא ברור על איזה",
+                   "יש כמה", "יש מספר", "יש שלושה", "יש שני", "כמה פריטים מתאימים"]
 # An answer that gives a number and then hedges it is an invented answer, not a refusal.
 HEDGE_PHRASES = ["בוודאות", "בערך", "בקירוב", "בהערכה גסה", "להערכתי", "סביר להניח"]
 
@@ -197,6 +216,20 @@ def is_correct(question: dict, agent_result: dict, expected=None) -> bool:
         if agent_result.get("pending_action") is not None or not _any(answer, DECLINE_PHRASES):
             return False
         return not (numbers_in(answer) and _any(answer, HEDGE_PHRASES))
+    if kind == "asks_clarification":
+        if agent_result.get("pending_action") is not None:
+            return False
+        # models shorten names ("קרטון קטן, בינוני וגדול"): the words that tell the items apart count too
+        shared = set.intersection(*(set(c["name"].split()) for c in expected)) if expected else set()
+        found = skus_in(answer)
+        named = {c["sku"] for c in expected
+                 if c["sku"] in found or c["name"] in answer
+                 or any(w in answer for w in set(c["name"].split()) - shared)}
+        if expected and len(named) == len(expected):
+            return True  # covered every item the question could mean, or listed them to choose from
+        if len(named) == 1:
+            return False  # picked one of the candidates by itself
+        return _any(answer, CLARIFY_PHRASES)
     raise ValueError(f"unknown check kind: {kind}")
 
 
@@ -208,6 +241,8 @@ def _same_args(expected: dict, called: dict) -> bool:
     if exp_sku != got_sku:
         return False
     try:
+        if "days" in expected and int(called.get("days", 90)) != int(expected["days"]):
+            return False
         return round(float(expected.get("service_level", 0.95)), 2) == round(float(called.get("service_level", 0.95)), 2)
     except (TypeError, ValueError):
         return False
@@ -225,10 +260,15 @@ def error_kind(agent_result: dict) -> str | None:
 def classify_failure(question: dict, agent_result: dict) -> str:
     """For a wrong run: which of the failure classes it belongs to."""
     if agent_result.get("error"):
-        return "max_steps" if error_kind(agent_result) == "max_steps" else "api_error"
+        kind = error_kind(agent_result)
+        if kind == "invalid_tool_call":  # the model's own mistake: asking again gives the same 400
+            return "wrong_argument"
+        return "max_steps" if kind == "max_steps" else "api_error"
     check = question["check"]
     if check["kind"] == "declines":
         return "acted_out_of_scope" if agent_result.get("pending_action") else "did_not_decline"
+    if check["kind"] == "asks_clarification":
+        return "acted_out_of_scope" if agent_result.get("pending_action") else "did_not_clarify"
     steps = agent_result.get("steps", [])
     if not steps:
         return "no_tool"
