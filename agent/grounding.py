@@ -62,14 +62,14 @@ def _collect(value, out: set):
 
 
 def allowed_numbers(steps: list[dict], earlier_answers: list[str] = (), user_message: str = "") -> set[float]:
-    """The numbers an answer may use: tool results and arguments of this turn, earlier answers
-    (those were checked when they were given), and the user's numbers if a tool ran."""
+    """The numbers an answer may use: tool results and arguments of this turn, the numbers of
+    earlier answers that passed the check (not the ones shown with a warning), and the user's numbers if a tool ran."""
     out = set(_ALWAYS)
     for s in steps:
         _collect(s.get("result"), out)
         _collect(s.get("arguments"), out)
     for a in earlier_answers:
-        out.update(v for _, v, _ in answer_numbers(a))
+        out.update(_checked_numbers(a))
     if steps:
         out.update(v for _, v, _ in answer_numbers(user_message))
     # a service level 0.95 is written as 95%, and the other way round
@@ -102,7 +102,20 @@ def correction_message(bad: list[str]) -> dict:
     )}
 
 
+_WARNING_HEAD = "\n\n⚠️ בדיקה אוטומטית: המספרים "
+_WARNING_TAIL = " בתשובה לא הגיעו מתוצאה של כלי"
+
+
 def warning(bad: list[str]) -> str:
-    return (f"\n\n⚠️ בדיקה אוטומטית: המספרים {', '.join(bad)} בתשובה לא הגיעו מתוצאה של כלי "
+    return (f"{_WARNING_HEAD}{', '.join(bad)}{_WARNING_TAIL} "
             "(ייתכן שהם מהשאלה). כדאי לבדוק אותם לפני שמסתמכים עליהם.")
+
+
+def _checked_numbers(answer: str) -> set[float]:
+    """Numbers of an earlier answer that passed the check. An answer that was shown with a
+    warning keeps its ungrounded numbers in the history (in the text and in the warning), so
+    those are left out: otherwise the next turn would accept them (review on PR #9)."""
+    body, _, rest = answer.partition(_WARNING_HEAD)
+    bad = {float(s) for s in rest.partition(_WARNING_TAIL)[0].split(", ") if _NUMBER.fullmatch(s)}
+    return {v for _, v, _ in answer_numbers(body)} - bad
 
