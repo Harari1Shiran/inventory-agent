@@ -6,6 +6,7 @@ Two tabs:
   "שאלו את הסוכן" - chat with the agent: sample questions, the agent's steps, tables,
                    and "אשר" before any draft purchase request is written.
 """
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -36,7 +37,7 @@ html, body, .stApp, .stApp * {{ font-family: 'Rubik', sans-serif; }}
 .stApp [data-testid="stIconMaterial"], .stApp .material-symbols-rounded {{ font-family: 'Material Symbols Rounded'; }}
 .stApp, [data-testid="stSidebar"], [data-testid="stChatMessage"], .stMarkdown, .stAlert,
 [data-testid="stExpander"], .stTabs, .stRadio, .stSelectbox, .stCheckbox {{ direction: rtl; text-align: right; }}
-[data-testid="stChatMessage"] {{ flex-direction: row-reverse; background: #FFFFFF; border: 1px solid #E8E4F8; border-radius: 16px; }}
+[data-testid="stChatMessage"] {{ padding: 16px !important; background: #FFFFFF; border: 1px solid #E8E4F8; border-radius: 16px; }}  /* avatar on the right, same padding on both sides */
 code, pre {{ direction: ltr; text-align: left; }}
 [data-testid="stDataFrame"], [data-testid="stDataFrameResizable"] {{ direction: ltr; }}  /* the grid is always drawn left to right; RTL comes from the column order */
 [data-testid="stChatMessageAvatarUser"] {{ background: #F4C0D1 !important; color: #72243E !important; }}
@@ -89,13 +90,7 @@ def style_chart(fig, title: str):
     return fig
 
 SERVICE_LEVELS = {"90%": 0.90, "95%": 0.95, "99%": 0.99}
-SAMPLE_QUESTIONS = [
-    "מה צריך להזמין היום?",
-    "מה נקודת ההזמנה של SKU-017?",
-    "האם צריך להזמין את SKU-039?",
-    "כמה עולה לנו להחזיק את המלאי בשנה?",
-    "צור טיוטת הזמנה ל-SKU-008",
-]
+HOLDING_QUESTION = "כמה עולה לנו להחזיק את המלאי בשנה?"
 TOOL_LABELS = {
     "get_stock": "בדיקת מלאי",
     "get_demand_stats": "סטטיסטיקת ביקוש",
@@ -137,6 +132,45 @@ def demand_series(sku: str) -> pd.DataFrame:
     if pd.notna(first_sale):
         s = s[s.index >= first_sale]
     return s.rename_axis("date").reset_index()
+
+
+def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 6) -> list[str]:
+    """Sample questions built from today's stock, so the buttons point at what needs attention now.
+
+    The most urgent items come first (lowest stock compared to the reorder point), then items with
+    a warning. After a question about one item, the follow-ups for that item come first.
+    """
+    to_order = sorted(policy["items_to_order"], key=lambda p: p["inventory_position"] / max(p["reorder_point"], 1))
+    by_sku = {p["sku"]: p for p in to_order}
+    names = {i["sku"]: i["name"] for i in get_stock()["items"]}
+    asked = {m["content"] for m in chat if m["role"] == "user"}
+    out: list[str] = []
+
+    # follow-ups for the last item the user asked about
+    last_user = next((m["content"] for m in reversed(chat) if m["role"] == "user"), "")
+    mentioned = re.findall(r"SKU-\d{3}", last_user)
+    if mentioned and mentioned[-1] in names:
+        sku = mentioned[-1]
+        if sku in by_sku and not pending:
+            out.append(f"צור טיוטת הזמנה ל-{sku}")
+        out.append(f"מה זמן האספקה של {names[sku]} ({sku})?")
+        out.append(f"מה היה הביקוש של {sku} בחודשים האחרונים?")
+
+    if to_order:
+        out.append("מה צריך להזמין היום?")
+        top = to_order[0]
+        out.append(f"למה צריך להזמין את {top['name']} ({top['sku']})?")
+        out.append(f"צור טיוטת הזמנה ל-{top['sku']}")
+        if len(to_order) > 1:
+            out.append(f"מה נקודת ההזמנה של {to_order[1]['sku']}?")
+    else:
+        out.append("האם יש היום פריט שקרוב לנקודת ההזמנה?")
+    for f in policy["flagged"][:1]:
+        out.append(f"למה {f['name']} ({f['sku']}) מסומן לבדיקה?")
+    out.append(HOLDING_QUESTION)
+
+    unique = [q for q in dict.fromkeys(out) if q not in asked]  # no repeats, nothing already asked
+    return unique[:limit]
 
 
 def reason_text(p: dict) -> str:
@@ -343,16 +377,6 @@ def ask(question: str):
 
 
 with tab_chat:
-    st.markdown("**אפשר להתחיל מאחת השאלות האלה, או לכתוב שאלה משלך למטה**")
-    clicked = None
-    for start in range(0, len(SAMPLE_QUESTIONS), 3):
-        row = SAMPLE_QUESTIONS[start:start + 3]
-        for col, q in zip(st.columns(3), row):
-            if col.button(q, width="stretch"):
-                clicked = q
-    if clicked:
-        ask(clicked)
-
     for msg in st.session_state.chat:
         with st.chat_message(msg["role"]):
             if msg["role"] == "assistant":
@@ -387,6 +411,21 @@ with tab_chat:
                                               "steps": [], "requests": 0})
                 st.session_state.history.append({"role": "assistant", "content": "הטיוטה בוטלה."})
                 st.rerun()
+
+    # Sample questions sit right above the input box, so they stay in reach as the chat grows
+    st.markdown("**אפשר לבחור אחת מהשאלות האלה, או לכתוב שאלה משלך למטה**" if not st.session_state.chat
+                else "**שאלות נוספות שאפשר לשאול**")
+    clicked = None
+    samples = suggested_questions(policy, st.session_state.chat, st.session_state.pending)
+    for start in range(0, len(samples), 3):
+        row = samples[start:start + 3]
+        for col, q in zip(st.columns(3), row):
+            # non-breaking hyphen on screen only, so "SKU-008" never splits across two lines
+            if col.button(q.replace("-", "\u2011"), key=f"sample_{q}", width="stretch"):
+                clicked = q
+    if clicked:
+        ask(clicked)
+        st.rerun()
 
     question = st.chat_input("מה תרצו לדעת על המלאי?")
     if question:
