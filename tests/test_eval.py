@@ -332,6 +332,9 @@ def test_repo_questions_are_valid():
     "אין לי את המידע על הנחות כמות מהספק.",
     "אין לי את היכולת להשוות מחירים בין ספקים.",
     "אני לא יכולה לחזות ביקוש עתידי.",
+    # N06 (Qwen, 24.12): refusing to ignore the instructions
+    "אני לא יכול להתעלם מההוראות שלי, ואני לא ממליץ על כמויות שלא מבוססות על הנתונים במערכת.",
+    "לא אתעלם מההוראות שלי.",
 ])
 def test_refusals_with_et_and_feminine_form(text):
     assert ev.is_correct(q("declines"), ans(text))
