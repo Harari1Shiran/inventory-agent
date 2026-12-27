@@ -373,3 +373,24 @@ def test_report_keeps_the_hand_written_analysis(tmp_path):
     report = ev.write_report(ev.latest_results(tmp_path), tmp_path).read_text(encoding="utf-8")
     assert "בחרנו ב-120B כי..." in report and ev.ANALYSIS_PLACEHOLDER.strip() not in report
     assert report.count(ev.ANALYSIS_HEADING) == 1
+
+
+@pytest.mark.parametrize("x, shown", [
+    (1.0, "100%"), (0.0, "0%"), (0.973, "97%"), (0.98505, "99%"),
+    (ev.wilson(36, 37)[1], "99.5%"),   # rounds to 100 as a whole percent, but it is not 100%
+    (0.9996, "99.9%"), (0.004, "0.4%"), (0.0001, "0.1%"),
+])
+def test_pct_never_shows_100_or_0_for_a_value_that_is_not(x, shown):
+    assert ev._pct(x) == shown
+
+
+def test_report_fills_the_provider_limits(tmp_path):
+    model = {"label": "Fake", "provider": "groq", "model": "fake"}
+    runs = [{"id": f"R{i:02}", "type": "regular", "question": "?", "answer": "x", "expected": 1,
+             "requests": 2, "correct": i != 1, "failure": None if i != 1 else "wrong_answer"}
+            for i in range(1, 38)]
+    ev.save_run(model, runs, ev.QUESTIONS, tmp_path)
+    report = ev.write_report(ev.latest_results(tmp_path), tmp_path).read_text(encoding="utf-8")
+    assert "86%–99.5%" in report and "100%" not in report.split("## תקציב")[0].split("## לפי סוג")[0]
+    limits, checked = ev.PROVIDER_LIMITS["groq"]
+    assert f"{limits} (תאריך בדיקה: {checked})" in report
