@@ -417,7 +417,31 @@ def latest_results(out_dir: Path = RESULTS_DIR) -> list[dict]:
 
 
 def _pct(x: float) -> str:
-    return f"{100 * x:.0f}%"
+    """Whole percent, except near the ends: a Wilson bound of 0.995 is not 100%.
+    100% and 0% are shown only when the value is exactly 1 or 0; otherwise one decimal,
+    rounded toward the middle, so 36/37 gives 99.5% and never 100%.
+    Floating point noise is removed first: wilson(6, 6) returns 0.9999999999999999, which is 1."""
+    x = round(x, 9)
+    whole = f"{100 * x:.0f}"
+    if whole == "100" and x < 1:
+        return f"{math.floor(1000 * x) / 10:.1f}%"
+    if whole == "0" and x > 0:
+        return f"{math.ceil(1000 * x) / 10:.1f}%"
+    return whole + "%"
+
+
+# Daily limits of each provider's free tier, checked by hand at the provider's limits page.
+# Update the values and the date whenever they are checked again.
+PROVIDER_LIMITS = {
+    "groq": ("100 בקשות, 200K טוקנים", "27.12.2026"),  # console.groq.com/settings/limits
+}
+
+
+def _limits(provider: str) -> str:
+    if provider in PROVIDER_LIMITS:
+        limits, checked = PROVIDER_LIMITS[provider]
+        return f"{limits} (תאריך בדיקה: {checked})"
+    return "ממלאים מעמוד המגבלות של הספק (תאריך בדיקה: )"
 
 
 ANALYSIS_HEADING = "## ניתוח"
@@ -475,7 +499,7 @@ def write_report(results: list[dict], out_dir: Path = RESULTS_DIR) -> Path:
     for d in results:
         s = d["summary"]
         lines.append(f"| {d['label']} | {s['overall']['R']} | {s['requests_per_question']:.1f} "
-                     f"| {s['requests']} | ממלאים מ-console.groq.com/settings/limits (תאריך בדיקה: ) |")
+                     f"| {s['requests']} | {_limits(d.get('provider', ''))} |")
 
     wrong = [(d["label"], r) for d in results for r in d["runs"] if not r["correct"]]
     lines += ["", "## תשובות שגויות", ""]
