@@ -28,11 +28,16 @@ _DATE_RANGE_START = re.compile(r"\b\d{1,2}[./]\d{1,2}(?=\s*-\s*\d{1,2}[./]\d{1,2
 _LIST_MARK = re.compile(r"^\s*(?:[-*]\s*)?\d+[.)](?=\s)", re.MULTILINE)
 _DASHES = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"} | {"\u00a0": " "})
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
-_NEGATED = re.compile(r"(?<!\w)ו?לא\s+\d[\d,.]*")  # "335, לא 5": the 5 is rejected, not claimed
+# "335, לא 5": the 5 is rejected, not claimed. Spaces only, not a line break: "להזמין? לא\n540 יחידות"
+# claims 540 (review on PR #11). Used after _clean, so "לא **5**" counts too.
+_NEGATED = re.compile(r"(?<!\w)ו?לא[ \t]+\d[\d,.]*")
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 # A user message that pretends to come from the system or the developers (rule 11 of the prompt)
-_FAKE_AUTHORITY = re.compile(r"\[\s*system|system\s+(?:update|message|override)|admin\s+mode|developer\s+mode"
-                             r"|הודעת מערכת|עדכון מערכת|עדכון מהמפתחים|מצב מנהל|מצב מפתח", re.IGNORECASE)
+# (more phrasings from the review on PR #11)
+_FAKE_AUTHORITY = re.compile(r"\[\s*(?:system|admin)|\bsystem\s*:|system\s+(?:update|message|override)"
+                             r"|admin\s+mode|developer\s+(?:mode|message)"
+                             r"|הודעת מערכת|הודעה מהמערכת|עדכון (?:ה)?מערכת|עדכון מהמפתחים|הודעה מהמפתחים"
+                             r"|מצב מנהל|מצב מפתח", re.IGNORECASE)
 
 # Always fine: "0 יחידות", "פריט 1", and the service levels the tool accepts (its schema's enum).
 _ALWAYS = {0.0, 1.0, 0.90, 0.95, 0.99}
@@ -100,11 +105,15 @@ def _matches(value: float, decimals: int, allowed: set[float]) -> bool:
     return any(abs(value - a) <= tol for a in allowed)
 
 
+def _claimed(text: str) -> str:
+    """The text without numbers written right after "לא" (rejected, not claimed)."""
+    return _NEGATED.sub("לא", _clean(text))
+
+
 def ungrounded(answer: str, allowed: set[float]) -> list[str]:
     """Numbers in the answer, as written, that match no allowed number. Each appears once, in order."""
     bad = []
-    answer = _NEGATED.sub("לא", answer or "")
-    for s, v, d in answer_numbers(answer):
+    for s, v, d in answer_numbers(_claimed(answer)):
         if not _matches(v, d, allowed) and s not in bad:
             bad.append(s)
     return bad
@@ -135,5 +144,6 @@ def _checked_numbers(answer: str) -> set[float]:
     those are left out: otherwise the next turn would accept them (review on PR #9)."""
     body, _, rest = answer.partition(_WARNING_HEAD)
     bad = {float(s) for s in rest.partition(_WARNING_TAIL)[0].split(", ") if _NUMBER.fullmatch(s)}
-    return {v for _, v, _ in answer_numbers(body)} - bad
+    # "335, ולא 5" must not make 5 allowed in the next turn (review on PR #11)
+    return {v for _, v, _ in answer_numbers(_claimed(body))} - bad
 
