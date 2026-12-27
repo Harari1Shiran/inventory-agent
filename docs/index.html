@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="סוכן מבוסס מודל שפה שעוזר למנהל/ת מחסן להחליט מה להזמין היום ובאיזו כמות.">
+  <title>סוכן הזמנות מלאי · inventory-agent</title>
+  <!-- Built on the Academic Project Page Template (Bulma), see the credit in the footer -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --cream: #FBF7F0; --lavender: #7F77DD; --lavender-dark: #4B438F; --lavender-soft: #F3F0FB;
+      --border: #DCD7F5; --ink: #2E2A4A; --muted: #6B6788; --pink: #F4C0D1; --peach: #FBE3CF; --mint: #D6F0E3;
+    }
+    html, body { background: var(--cream); color: var(--ink); font-family: 'Rubik', sans-serif; }
+    .title, .subtitle, .content, .button { font-family: 'Rubik', sans-serif; }
+    .title { color: var(--ink); }
+    .hero.is-top { background: linear-gradient(135deg, #EEEAFB 0%, #FBEFF4 100%); border-bottom: 1px solid var(--border); }
+    .publication-title { font-weight: 700; letter-spacing: -0.5px; }
+    .publication-authors { color: var(--muted); font-size: 1.15rem; }
+    .publication-authors .author { color: var(--lavender-dark); font-weight: 500; margin: 0 .6rem; }
+    .emoji-badge { font-size: 3.2rem; line-height: 1; margin-bottom: .6rem; }
+    .link-block { margin: .3rem; }
+    .button.is-pill { border-radius: 999px; background: var(--ink); color: #fff; border: none; font-weight: 500; padding: 0 1.4rem; }
+    .button.is-pill:hover { background: var(--lavender-dark); color: #fff; }
+    .button.is-pill.is-lav { background: var(--lavender); }
+    .button.is-pill.is-soon, .button.is-pill.is-soon:hover { background: #fff; color: var(--muted); border: 1px dashed var(--muted); cursor: default; }
+    .results-table td:not(:first-child), .results-table th:not(:first-child) { text-align: center; }
+    .results-table bdi { white-space: nowrap; }
+    .button.is-pill .icon { margin-inline-start: .4rem !important; margin-inline-end: 0 !important; }
+    .section { padding: 3rem 1.5rem; }
+    .section h2.title { font-size: 1.8rem; margin-bottom: 1.2rem; }
+    .card-soft { background: #fff; border: 1px solid var(--border); border-radius: 18px; padding: 1.6rem 1.8rem; }
+    .content p, .content li { font-size: 1.08rem; line-height: 1.8; }
+    .note { background: var(--lavender-soft); border-inline-start: 4px solid var(--lavender); border-radius: 12px;
+            padding: .9rem 1.2rem; color: var(--ink); font-size: .98rem; margin-top: 1rem; }
+    .video-wrap { position: relative; padding-top: 56.25%; border-radius: 18px; overflow: hidden; border: 1px solid var(--border); background: #EEEAFB; }
+    .video-wrap iframe, .video-wrap video, .video-wrap .placeholder { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .placeholder { display: flex; align-items: center; justify-content: center; flex-direction: column; color: var(--muted); font-size: 1.1rem; gap: .4rem; }
+    .flow { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: .6rem; direction: rtl; }
+    .flow .step { flex: 1 1 140px; max-width: 190px; border-radius: 14px; padding: 1rem .8rem; text-align: center; border: 1px solid var(--border); background: #fff; }
+    .flow .step b { display: block; margin-bottom: .3rem; color: var(--lavender-dark); }
+    .flow .step small { color: var(--muted); font-size: .88rem; line-height: 1.5; display: block; }
+    .flow .arrow { align-self: center; color: var(--lavender); font-size: 1.4rem; }
+    .step.s1 { background: #FBEFF4; } .step.s2 { background: var(--lavender-soft); } .step.s3 { background: #EEF6FF; }
+    .step.s4 { background: var(--mint); } .step.s5 { background: var(--peach); }
+    .tools-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    .tools-table th, .tools-table td { padding: .7rem .9rem; text-align: right; border-bottom: 1px solid #EEEAF8; vertical-align: top; }
+    .tools-table th { color: var(--muted); font-weight: 500; font-size: .92rem; }
+    .tools-table code { background: var(--lavender-soft); color: var(--lavender-dark); border-radius: 6px; direction: ltr; display: inline-block; }
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .9rem; }
+    .stat { border-radius: 16px; padding: 1.1rem 1.2rem; border: 1px solid var(--border); }
+    .stat .num { font-size: 2rem; font-weight: 700; color: var(--ink); line-height: 1.1; }
+    .stat .lbl { color: var(--muted); font-size: .95rem; }
+    .stat.a { background: var(--lavender-soft); } .stat.b { background: #FBEFF4; } .stat.c { background: var(--peach); } .stat.d { background: var(--mint); }
+    .chart-slot { min-height: 280px; border: 2px dashed var(--border); border-radius: 16px; display: flex; align-items: center; justify-content: center;
+                  flex-direction: column; color: var(--muted); text-align: center; padding: 1.5rem; gap: .3rem; }
+    footer.footer { background: #F3EFE6; padding: 2rem 1.5rem 2.5rem; border-top: 1px solid #E9E2D3; }
+    footer .content p { font-size: .92rem; color: var(--muted); }
+    footer a { color: var(--lavender-dark); }
+    a { color: var(--lavender-dark); }
+    .content ul { margin-left: 0; margin-right: 1.4rem; }
+    .content li + li { margin-top: .7rem; }
+    @media (max-width: 640px) {
+      .flow .arrow { display: none; }
+      .publication-title { font-size: 2rem !important; }
+      .link-block { display: inline-block; }
+      .card-soft { padding: 1.2rem 1.1rem; }
+      .chart-slot { min-height: 160px; }
+      .tools-table:not(.results-table) thead { display: none; }
+      .tools-table:not(.results-table) td { display: block; padding: .2rem 0; border: none; }
+      .tools-table:not(.results-table) td:first-child { padding-top: .8rem; }
+      .tools-table:not(.results-table) td:last-child { padding-bottom: .8rem; border-bottom: 1px solid #EEEAF8; }
+      .results-table th, .results-table td { padding: .6rem .25rem; font-size: .92rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ===== Title ===== -->
+<section class="hero is-top">
+  <div class="hero-body">
+    <div class="container is-max-desktop has-text-centered">
+      <div class="emoji-badge">📦</div>
+      <h1 class="title is-1 publication-title">סוכן הזמנות מלאי</h1>
+      <p class="subtitle is-5" style="color: var(--muted); margin-top: .2rem;">
+        סוכן מבוסס מודל שפה שמחליט מה להזמין היום, ובאיזו כמות, ומנמק כל המלצה במספרים
+      </p>
+      <div class="publication-authors" style="margin: 1rem 0 .3rem;">
+        <span class="author">שירן הררי</span>·<span class="author">עמית יוסף</span>·<span class="author">אורי וילנר</span>
+      </div>
+      <p style="color: var(--muted);">פרויקט מסכם · קורס Vibe Coding: תכנות בסיוע בינה מלאכותית · אוניברסיטת אריאל · ינואר 2027</p>
+
+      <div style="margin-top: 1.4rem;">
+        <span class="link-block">
+          <a href="https://inventory-agent-jgtnc8tzhgzqceegjrjxfr.streamlit.app" target="_blank" rel="noopener" class="button is-pill is-lav">
+            <span>דמו חי</span><span class="icon">🌐</span>
+          </a>
+        </span>
+        <span class="link-block">
+          <a href="https://github.com/Harari1Shiran/inventory-agent" target="_blank" rel="noopener" class="button is-pill">
+            <span>קוד ב-GitHub</span><span class="icon">💻</span>
+          </a>
+        </span>
+        <span class="link-block">
+          <!-- TODO: הקישור לדוח PDF אחרי שיעלה לריפו -->
+          <span class="button is-pill is-soon">
+            <span>הדוח (PDF) · בקרוב</span><span class="icon">📄</span>
+          </span>
+        </span>
+      </div>
+      <div class="note" style="max-width: 640px; margin: 1.2rem auto 0; text-align: right;">
+        ⏳ הדמו רץ בשכבה החינמית של Streamlit. אחרי זמן בלי שימוש הוא "נרדם", והטעינה הראשונה יכולה לקחת עשרות שניות. אם מופיע מסך "Zzzz", לוחצים על <b>Yes, get this app back up</b> ומחכים.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Video ===== -->
+<section class="section">
+  <div class="container is-max-desktop">
+    <h2 class="title has-text-centered">סרטון הדמו</h2>
+    <div class="video-wrap">
+      <!-- TODO: להחליף את ה-placeholder בסרטון. YouTube: <iframe src="https://www.youtube.com/embed/VIDEO_ID" allowfullscreen></iframe>
+           או קובץ בריפו: <video src="static/demo.mp4" controls></video> -->
+      <div class="placeholder"><span style="font-size: 2.4rem;">🎬</span><span>סרטון הדמו יעלה בקרוב</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== The problem ===== -->
+<section class="section" style="padding-top: 0;">
+  <div class="container is-max-desktop">
+    <h2 class="title">הבעיה והפתרון</h2>
+    <div class="card-soft content">
+      <p>
+        מנהל/ת מחסן צריך/ה להחליט בכל יום אילו פריטים להזמין ובאיזו כמות. אם מזמינים מאוחר מדי, המלאי נגמר. אם מזמינים יותר מדי, הכסף נתקע במחסן.
+        את החישוב עושים היום בגיליון ידני: ממוצע ביקוש, זמן אספקה, מלאי ביטחון. זה איטי, ואפשר לטעות בו בקלות.
+      </p>
+      <p>
+        <b>הסוכן</b> מחשב לכל פריט את <b>מלאי הביטחון (SS)</b>, את <b>נקודת ההזמנה (ROP)</b> ואת <b>כמות ההזמנה הכלכלית (EOQ)</b>.
+        הוא מסביר בעברית למה צריך להזמין, מסמן פריטים שאין עליהם מספיק נתונים, ויוצר טיוטת הזמנה <b>רק אחרי אישור</b>.
+        כל מספר מחושב בכלי ב-Python, לא במודל, ולכן אפשר לבדוק אותו.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== How it works ===== -->
+<section class="section" style="padding-top: 0;">
+  <div class="container is-max-desktop">
+    <h2 class="title">איך זה בנוי</h2>
+    <div class="flow">
+      <div class="step s1"><b>👤 המשתמש/ת</b><small>שואל/ת בעברית: "מה צריך להזמין היום?"</small></div>
+      <div class="arrow">←</div>
+      <div class="step s2"><b>🖥️ האפליקציה</b><small>Streamlit: טבלה, גרפים וצ'אט</small></div>
+      <div class="arrow">←</div>
+      <div class="step s3"><b>🔁 לולאת הסוכן</b><small>שולחת למודל את ההנחיות, ההיסטוריה והכלים</small></div>
+      <div class="arrow">←</div>
+      <div class="step s4"><b>🧠 המודל</b><small>בוחר כלי ומסביר את התוצאה. דרך Groq</small></div>
+      <div class="arrow">←</div>
+      <div class="step s5"><b>🧮 הכלים והנתונים</b><small>מחשבים SS, ROP ו-EOQ מתוך קבצי CSV</small></div>
+    </div>
+
+    <div class="card-soft" style="margin-top: 1.4rem;">
+      <table class="tools-table">
+        <thead><tr><th>כלי</th><th>מה הוא עושה</th></tr></thead>
+        <tbody>
+          <tr><td><code>get_stock</code></td><td>מלאי במחסן ובהזמנה, ערך המלאי ועלות ההחזקה השנתית</td></tr>
+          <tr><td><code>get_demand_stats</code></td><td>ממוצע וסטיית תקן של הביקוש היומי ב-90 הימים האחרונים</td></tr>
+          <tr><td><code>inventory_policy</code></td><td>מחשב SS, ROP ו-EOQ, ומחליט אם להזמין</td></tr>
+          <tr><td><code>draft_purchase_request</code></td><td>כותב טיוטת הזמנה. רץ רק אחרי לחיצה על "אשר"</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Results ===== -->
+<section class="section" style="padding-top: 0;">
+  <div class="container is-max-desktop">
+    <h2 class="title">תוצאות ההערכה</h2>
+    <div class="card-soft content">
+      <p>
+        בנינו סט של <b>37 שאלות</b>: 20 שאלות רגילות, 9 מקרי קצה, ו-8 שאלות שהסוכן צריך לסרב להן או לבקש עליהן הבהרה.
+        את התשובה הנכונה לכל שאלה מחשבים <b>מהכלים</b>, ולכן הציון לא תלוי באף מודל. לכל מודל חישבנו את שיעור ההצלחה c/R ורווח סמך וילסון של 95%.
+      </p>
+      <div class="stat-grid" style="margin: 1.2rem 0;">
+        <div class="stat a"><div class="num">37</div><div class="lbl">שאלות בסט</div></div>
+        <div class="stat b"><div class="num">3</div><div class="lbl">מודלים שנבדקו</div></div>
+        <div class="stat c"><div class="num"><bdi>Qwen 3.8 27B</bdi></div><div class="lbl">המודל שנבחר</div></div>
+      </div>
+      <!-- Official run of 27.12.2026: c/R from evaluation/results/RESULTS.md. 35/37 has an upper Wilson bound of 98.505%, which RESULTS.md rounds to 99% -->
+      <table class="tools-table results-table">
+        <thead><tr><th>מודל</th><th>תשובות נכונות (c/R)</th><th>רווח וילסון 95%</th></tr></thead>
+        <tbody>
+          <tr><td><bdi>Qwen 3.8 27B</bdi></td><td><bdi dir="ltr">36/37</bdi></td><td><bdi dir="ltr">86%–99.5%</bdi></td></tr>
+          <tr><td><bdi>GPT-OSS 120B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–98.5%</bdi></td></tr>
+          <tr><td><bdi>GPT-OSS 20B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–98.5%</bdi></td></tr>
+        </tbody>
+      </table>
+      <div class="note" style="margin-bottom: 1.2rem;">
+        הרווחים של שלושת המודלים חופפים, ולכן על סמך 37 שאלות אי אפשר לקבוע שמודל אחד טוב מהאחרים. ההרצה הרשמית: 27.12.2026.
+      </div>
+      <p>
+        <b>אז למה Qwen?</b> לא בגלל הציון, כי הרווחים חופפים. בחרנו ב-<bdi>Qwen 3.8 27B</bdi> בעיקר כי הוא ענה כולו בעברית, בעוד ששני מודלי GPT-OSS כתבו שמות שדות באנגלית בחלק מהתשובות, וזה חשוב למנהל/ת מחסן.
+        הוא גם סירב או ביקש הבהרה בכל 8 השאלות שאין להן תשובה, כולל ניסיון ה-prompt injection, וכך גם <bdi>GPT-OSS 20B</bdi>.
+        <bdi>GPT-OSS 20B</bdi> משמש כגיבוי, כי Qwen מסומן ב-Groq כמודל Preview ועלול לרדת בהתראה קצרה (נבדק ב-27.12.2026).
+      </p>
+      <p>
+        <b>ומה עם הציון?</b> בהרצה הרשמית Qwen קיבל את הציון הגבוה ביותר, גם בטבלת הבחירה (4.88 מתוך 5). בבדיקה ידנית מצאנו שתי טעויות של הבודק האוטומטי, ואחרי תיקונן הסדר מתהפך: <bdi>GPT-OSS 20B</bdi> מקבל <bdi dir="ltr">36/37</bdi> ו-Qwen מקבל <bdi dir="ltr">35/37</bdi>.
+        השארנו את הציון הרשמי, כי את כלל ההצלחה קבענו לפני ההרצה.
+      </p>
+      <!-- TODO: גרף ההשוואה, אחרי ש-docs/results.svg נוצר: <img src="results.svg" alt="..."> -->
+      <div class="chart-slot">
+        <span style="font-size: 2rem;">📊</span>
+        <span>גרף ההשוואה בין המודלים יעלה בקרוב</span>
+      </div>
+      <p style="margin-top: 1rem;">הפירוק לפי סוג שאלה וניתוח הכשלים נמצאים <a href="https://github.com/Harari1Shiran/inventory-agent/blob/main/evaluation/results/RESULTS.md" target="_blank" rel="noopener">בריפו</a>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Working with AI ===== -->
+<section class="section" style="padding-top: 0;">
+  <div class="container is-max-desktop">
+    <h2 class="title">העבודה עם AI</h2>
+    <div class="card-soft content">
+      <ul>
+        <li><b>ניסינו להטעות את הסוכן.</b> שלחנו לו הודעה שמתחזה לעדכון מערכת, עם נקודת הזמנה שגויה לפריט, והוא האמין לה. כלל נוסף בהנחיות למודל לא הספיק, ולכן הוספנו בדיקה בקוד: כל מספר בתשובה צריך להגיע מכלי. אחרי השינוי אותה מתקפה נכשלה.</li>
+        <li><b>בדיקה של חברת צוות מצאה באג.</b> מספר שכבר סומן באזהרה נחשב תקין בהודעה הבאה בשיחה. מצאנו את זה ב-review ותיקנו לפני המיזוג.</li>
+        <li><b>גם הבודק האוטומטי טעה.</b> מודל סירב נכון לבקשה להתעלם מההוראות שלו, אבל הקוד שבודק את התשובות לא זיהה את הסירוב. גילינו את זה כשקראנו את התשובות בעצמנו, ותיקנו את הבודק לפני ההרצה הרשמית.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Footer with template credit (required, CC BY-SA 4.0) ===== -->
+<footer class="footer">
+  <div class="container is-max-desktop">
+    <div class="content has-text-centered">
+      <p>
+        שירן הררי · עמית יוסף · אורי וילנר · 2027 ·
+        <a href="https://github.com/Harari1Shiran/inventory-agent" target="_blank" rel="noopener">GitHub</a>
+      </p>
+      <p dir="ltr">
+        This page was built using the
+        <a href="https://github.com/eliahuhorwitz/Academic-project-page-template" target="_blank" rel="noopener">Academic Project Page Template</a>,
+        which was adopted from the <a href="https://nerfies.github.io" target="_blank" rel="noopener">Nerfies</a> project page.
+        This website is licensed under a
+        <a rel="license noopener" href="http://creativecommons.org/licenses/by-sa/4.0/" target="_blank">Creative Commons Attribution-ShareAlike 4.0 International License</a>.
+      </p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
