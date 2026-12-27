@@ -1,0 +1,67 @@
+"""Results chart tests: numbers come from the runs, the chosen model is marked, the overlap
+sentence follows the intervals. No requests are sent."""
+import json
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from evaluation import plot_results as pr
+from evaluation import run_eval as ev
+
+
+def run_file(tmp_path, model, label, correct, date="2026-12-28", partial=False):
+    runs = [{"id": f"Q{i:02}", "type": "regular", "correct": ok, "failure": None if ok else "wrong_answer",
+             "requests": 2} for i, ok in enumerate(correct)]
+    data = {"label": label, "provider": "groq", "model": model, "date": date, "partial": partial,
+            # a stale summary on purpose: the chart must count from the runs
+            "summary": {"overall": {"c": 0, "R": 0}}, "runs": runs}
+    (tmp_path / f"{model.replace('/', '_')}_{date}{'_p' if partial else ''}.json").write_text(
+        json.dumps(data), encoding="utf-8")
+
+
+@pytest.fixture
+def results(tmp_path):
+    run_file(tmp_path, "a/big", "Big (Groq)", [True] * 36 + [False])
+    run_file(tmp_path, "a/small", "Small (Groq)", [True] * 34 + [False] * 3)
+    run_file(tmp_path, "a/small", "Small (Groq)", [False] * 37, partial=True)  # ignored
+    return tmp_path
+
+
+def test_rows_count_from_runs_best_first(results):
+    rows = pr.model_rows(ev.latest_results(results))
+    assert [(r["label"], r["c"], r["R"]) for r in rows] == [("Big", 36, 37), ("Small", 34, 37)]
+    assert (rows[0]["low"], rows[0]["high"]) == pytest.approx(ev.wilson(36, 37))
+
+
+def test_find_chosen_needs_one_match(results):
+    rows = pr.model_rows(ev.latest_results(results))
+    assert pr.find_chosen(rows, "big") == "a/big"
+    assert pr.find_chosen(rows, None) is None
+    with pytest.raises(SystemExit):
+        pr.find_chosen(rows, "a/")  # both models
+
+
+def test_overlap_note():
+    row = lambda name, lo, hi: {"label": name, "R": 37, "low": lo, "high": hi}  # noqa: E731
+    assert "כל הרווחים חופפים" in pr.overlap_note([row("A", 0.86, 0.99), row("B", 0.79, 0.97)])
+    note = pr.overlap_note([row("A", 0.86, 0.99), row("B", 0.40, 0.70)])
+    assert "לא חופפים" in note and "A מ-B" in note
+
+
+def test_axis_floor():
+    assert pr.axis_floor([{"low": 0.787}]) == pytest.approx(0.7)
+    assert pr.axis_floor([{"low": 0.7}]) == pytest.approx(0.7)
+    assert pr.axis_floor([{"low": 0.0}]) == 0.0
+
+
+def test_svg_is_valid_and_marks_the_chosen_model(results, tmp_path):
+    out = tmp_path / "docs" / "results.svg"
+    assert pr.main(["--results-dir", str(results), "--out", str(out), "--chosen", "Big"]) == 0
+    svg = out.read_text(encoding="utf-8")
+    ET.fromstring(svg)  # well-formed
+    assert "המודל שנבחר" in svg and svg.count(pr.CHOSEN) >= 4
+    assert "97%  ·  36/37" in svg and "92%  ·  34/37" in svg
+
+
+def test_no_results_returns_error(tmp_path):
+    assert pr.main(["--results-dir", str(tmp_path), "--out", str(tmp_path / "x.svg")]) == 1
