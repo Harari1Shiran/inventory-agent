@@ -248,3 +248,19 @@ def test_flagged_number_is_sent_back_on_the_next_turn(fake):
     fake([_reply(content="כאמור, 5."), _reply(content="כאמור, 5.")])
     second = agent_module.run_agent(first["history"], "אז מה נקודת ההזמנה?", "groq", "m")
     assert second["grounding"] == {"retried": True, "ungrounded": ["5"]}
+
+
+def test_counts_the_tokens_of_every_request(fake):
+    first = _reply(tool_calls=[_tool_call("get_stock", {"sku": "SKU-017"})])
+    first.usage = SimpleNamespace(prompt_tokens=900, completion_tokens=20)
+    on_hand = agent_module.run_tool("get_stock", {"sku": "SKU-017"})["on_hand"]
+    second = _reply(content=f"יש {on_hand} יחידות.")
+    second.usage = SimpleNamespace(prompt_tokens=1100, completion_tokens=10)
+    fake([first, second])
+    r = agent_module.run_agent([], "כמה יש?", "groq", "m")
+    assert r["tokens"] == {"prompt": 2000, "completion": 30, "max_prompt": 1100}
+
+
+def test_tokens_are_zero_when_the_provider_reports_none(fake):
+    fake([_reply(content="שלום")])
+    assert agent_module.run_agent([], "היי", "groq", "m")["tokens"]["max_prompt"] == 0

@@ -71,6 +71,29 @@ def _parse_args(raw) -> dict:
 
 def run_agent(history: list[dict], user_message: str, provider: str, model: str,
               service_level: float | None = None) -> dict:
+    """Answer one user message. See _run() for what comes back; this adds "tokens".
+
+    "tokens": {"prompt", "completion", "max_prompt"} as the provider reported them for this turn.
+    max_prompt is the largest single request: it grows with the conversation, and on Groq's free
+    tier one request must fit in the tokens-per-minute limit (8K), so a long conversation is
+    measured by it.
+    """
+    tokens = {"prompt": 0, "completion": 0, "max_prompt": 0}
+    result = _run(history, user_message, provider, model, service_level, tokens)
+    result["tokens"] = tokens
+    return result
+
+
+def _count_tokens(response, tokens: dict) -> None:
+    usage = getattr(response, "usage", None)
+    prompt = getattr(usage, "prompt_tokens", 0) or 0
+    tokens["prompt"] += prompt
+    tokens["completion"] += getattr(usage, "completion_tokens", 0) or 0
+    tokens["max_prompt"] = max(tokens["max_prompt"], prompt)
+
+
+def _run(history: list[dict], user_message: str, provider: str, model: str,
+         service_level: float | None, tokens: dict) -> dict:
     """Answer one user message.
 
     history: earlier turns as [{"role": "user" | "assistant", "content": str}, ...].
@@ -135,6 +158,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
         except APIError:
             return _error_answer("שגיאה בתקשורת עם המודל. מנסים שוב.", steps, requests + 1, new_history)
         requests += 1
+        _count_tokens(response, tokens)
 
         msg = response.choices[0].message
         if not msg.tool_calls:
