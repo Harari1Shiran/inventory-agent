@@ -21,8 +21,11 @@ PROVIDERS = {
 # First tool-calling check (21.12.2026, 3 questions each, temperature 0): all three called
 # the right tool with the right sku on 3/3.
 # Chosen by the team on 27.12.2026 from the official evaluation (evaluation/results/RESULTS.md):
-# Qwen is the default: highest c/R (36/37) and weighted score, refused every no-answer question
-# and answers fully in Hebrew. The Wilson intervals of all three overlap.
+# Qwen is the default. The score alone does not decide it: Qwen has the highest official c/R
+# (36/37, the automatic checker), but after the manual fix of two checker errors the order flips
+# (20B 36, Qwen and 120B 35), and so does the weighted score. The Wilson intervals of all three
+# overlap. What decides it: Qwen answers fully in Hebrew, while the GPT-OSS models sometimes wrote
+# English field names (e.g. inventory_position), and it refused every no-answer question.
 # Qwen is a Preview model on Groq (checked 27.12.2026: "may be discontinued at short notice"),
 # so GPT-OSS 20B, a Production model, comes second as the backup: if Qwen is gone, pick it in
 # the sidebar, or move it to the top here.
