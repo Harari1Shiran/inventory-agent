@@ -419,7 +419,9 @@ def latest_results(out_dir: Path = RESULTS_DIR) -> list[dict]:
 def _pct(x: float) -> str:
     """Whole percent, except near the ends: a Wilson bound of 0.995 is not 100%.
     100% and 0% are shown only when the value is exactly 1 or 0; otherwise one decimal,
-    rounded toward the middle, so 36/37 gives 99.5% and never 100%."""
+    rounded toward the middle, so 36/37 gives 99.5% and never 100%.
+    Floating point noise is removed first: wilson(6, 6) returns 0.9999999999999999, which is 1."""
+    x = round(x, 9)
     whole = f"{100 * x:.0f}"
     if whole == "100" and x < 1:
         return f"{math.floor(1000 * x) / 10:.1f}%"

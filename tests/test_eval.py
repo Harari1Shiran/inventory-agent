@@ -379,6 +379,8 @@ def test_report_keeps_the_hand_written_analysis(tmp_path):
     (1.0, "100%"), (0.0, "0%"), (0.973, "97%"), (0.98505, "99%"),
     (ev.wilson(36, 37)[1], "99.5%"),   # rounds to 100 as a whole percent, but it is not 100%
     (0.9996, "99.9%"), (0.004, "0.4%"), (0.0001, "0.1%"),
+    # floating point noise: all correct (or all wrong) is 100% (0%), not 99.9% (0.1%)
+    (ev.wilson(6, 6)[1], "100%"), (ev.wilson(21, 21)[1], "100%"), (ev.wilson(0, 11)[0], "0%"),
 ])
 def test_pct_never_shows_100_or_0_for_a_value_that_is_not(x, shown):
     assert ev._pct(x) == shown
