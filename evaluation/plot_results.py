@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import textwrap
 from html import escape
 from pathlib import Path
 
@@ -24,11 +25,13 @@ CHOSEN, OTHER = "#534AB7", "#8E89AD"
 TEXT, MUTED, GRID = "#2E2A4A", "#6B6788", "#ECEAF5"
 FONT = "Rubik, Arial, sans-serif"
 
-W = 760
-PLOT_L, PLOT_R = 40, 470          # the percent axis
-VALUE_X = 590                     # "97% · 36/37" column (right edge)
-NAME_X = W - 20                   # model names (right edge, Hebrew page)
-TOP, ROW = 96, 62
+# Narrow on purpose: on a 375px phone the chart shrinks to ~70%, so the smallest text (15px)
+# still shows at ~11px. Each model's numbers sit under its name instead of in their own column.
+W = 480
+PLOT_L, PLOT_R = 28, 290          # the percent axis
+NAME_X = W - 16                   # model names and numbers (right edge, Hebrew page)
+TOP, ROW = 104, 84
+NOTE_CHARS = 46                   # wrap the bottom sentence at about this many characters
 
 
 def model_rows(results: list[dict]) -> list[dict]:
@@ -59,7 +62,7 @@ def overlap_note(rows: list[dict]) -> str:
     n = rows[0]["R"] if rows else 0
     if not apart:
         return (f"כל הרווחים חופפים, ולכן על סמך {n} שאלות אי אפשר לקבוע שמודל אחד טוב מהאחרים; "
-                "הבחירה לפי שאר הקריטריונים בטבלת הבחירה.")
+                "הבחירה לפי שאר הקריטריונים בטבלת הבחירה בדוח.")
     pairs = ", ".join(f"{a['label']} מ-{b['label']}" for a, b in apart)
     return f"הרווחים לא חופפים, ולכן ההבדל ברור: {pairs}."
 
@@ -76,10 +79,11 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
     x = lambda p: PLOT_L + (p - lo) / (1 - lo) * (PLOT_R - PLOT_L)  # noqa: E731
     n = rows[0]["R"] if rows else 0
     bottom = TOP + ROW * len(rows)
-    H = bottom + 92
+    note = textwrap.wrap(overlap_note(rows), NOTE_CHARS)
+    H = bottom + 70 + 24 * len(note)
 
     def text(tx, ty, s, size=14, color=TEXT, weight=400, anchor="end", rtl=False):
-        d = ' direction="rtl"' if rtl else ""
+        d = ' direction="rtl"' if rtl else ' direction="ltr"'  # fixed even inside an RTL page
         return (f'<text x="{tx:.1f}" y="{ty:.1f}" font-size="{size}" fill="{color}" '
                 f'font-weight="{weight}" text-anchor="{anchor}"{d}>{escape(s)}</text>')
 
@@ -90,18 +94,18 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
                f"{r['label']}: {r['c']}/{r['R']} ({100 * r['rate']:.1f}%), "
                f"Wilson {100 * r['low']:.1f}%–{100 * r['high']:.1f}%" for r in rows)) + "</desc>",
            f'<rect width="{W}" height="{H}" fill="#FFFFFF"/>',
-           text(NAME_X, 34, "אחוז הצלחה לכל מודל", 20, weight=600, anchor="start", rtl=True),
-           text(NAME_X, 60, f"c/R על {n} שאלות, וקו השגיאה הוא רווח וילסון 95%", 14, MUTED,
+           text(NAME_X, 36, "אחוז הצלחה לכל מודל", 22, weight=600, anchor="start", rtl=True),
+           text(NAME_X, 66, f"c/R על {n} שאלות, וקו השגיאה הוא רווח וילסון 95%", 16, MUTED,
                 anchor="start", rtl=True)]
 
     # grid and axis
-    step = 0.1 if 1 - lo > 0.25 else 0.05
+    step = 0.2 if 1 - lo > 0.5 else 0.1 if 1 - lo > 0.25 else 0.05
     k = 0
     while lo + k * step <= 1 + 1e-9:
         p = lo + k * step
         out.append(f'<line x1="{x(p):.1f}" y1="{TOP - 10}" x2="{x(p):.1f}" y2="{bottom}" '
                    f'stroke="{GRID}" stroke-width="1"/>')
-        out.append(text(x(p), bottom + 22, f"{round(100 * p)}%", 12, MUTED, anchor="middle"))
+        out.append(text(x(p), bottom + 26, f"{round(100 * p)}%", 15, MUTED, anchor="middle"))
         k += 1
     out.append(f'<line x1="{PLOT_L}" y1="{bottom}" x2="{PLOT_R}" y2="{bottom}" stroke="{MUTED}" '
                f'stroke-width="1"/>')
@@ -117,15 +121,16 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
                   f'stroke="{color}" stroke-width="2" stroke-linecap="round"/>' for xe in (x1, x2)),
                 f'<circle cx="{xc:.1f}" cy="{cy:.1f}" r="7" fill="{color}" stroke="#FFFFFF" '
                 f'stroke-width="2"/>',
-                text(VALUE_X, cy + 5, f"{100 * r['rate']:.0f}%  ·  {r['c']}/{r['R']}", 14, TEXT,
+                text(NAME_X, cy - 8, r["label"], 18, CHOSEN if is_chosen else TEXT,
                      weight=600 if is_chosen else 400),
-                text(NAME_X, cy + (0 if is_chosen else 5), r["label"], 15, TEXT,
+                text(NAME_X, cy + 16, f"{100 * r['rate']:.0f}%  ·  {r['c']}/{r['R']}", 16, TEXT,
                      weight=600 if is_chosen else 400)]
         if is_chosen:
-            out.append(text(NAME_X, cy + 19, "המודל שנבחר", 12, CHOSEN, weight=600,
+            out.append(text(NAME_X, cy + 37, "המודל שנבחר", 15, CHOSEN, weight=600,
                             anchor="start", rtl=True))
 
-    out.append(text(NAME_X, bottom + 56, overlap_note(rows), 13, MUTED, anchor="start", rtl=True))
+    out += [text(NAME_X, bottom + 62 + 24 * j, line, 16, MUTED, anchor="start", rtl=True)
+            for j, line in enumerate(note)]
     out.append("</svg>")
     return "\n".join(out) + "\n"
 

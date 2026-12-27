@@ -65,3 +65,19 @@ def test_svg_is_valid_and_marks_the_chosen_model(results, tmp_path):
 
 def test_no_results_returns_error(tmp_path):
     assert pr.main(["--results-dir", str(tmp_path), "--out", str(tmp_path / "x.svg")]) == 1
+
+
+def test_text_stays_readable_on_a_phone(results, tmp_path):
+    """Amit's review of #13: on a 375px phone the chart shrinks; keep every text at least ~10px
+    there (page width minus padding, about 343px)."""
+    out = tmp_path / "r.svg"
+    pr.main(["--results-dir", str(results), "--out", str(out), "--chosen", "Big"])
+    root = ET.fromstring(out.read_text(encoding="utf-8"))
+    width = float(root.get("viewBox").split()[2])
+    sizes = [float(t.get("font-size")) for t in root.iter("{http://www.w3.org/2000/svg}text")]
+    assert min(sizes) * 343 / width >= 10
+
+
+def test_note_says_where_the_selection_table_is():
+    row = {"label": "A", "R": 37, "low": 0.86, "high": 0.99}
+    assert "בטבלת הבחירה בדוח" in pr.overlap_note([row, dict(row, label="B")])
