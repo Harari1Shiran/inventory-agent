@@ -125,6 +125,14 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
                 msg = "מפתח ה-API נדחה. בודקים שהמפתח ב-.env נכון ובתוקף."
             elif e.status_code == 404:
                 msg = f"המודל {model} לא נמצא אצל הספק. בוחרים מודל אחר."
+            elif e.status_code == 413 or getattr(e, "code", None) == "context_length_exceeded":
+                # the request (history + tool results) is over the provider's size limit; asking
+                # again sends the same request, so "מנסים שוב" would not help (Amit, 28.12: one
+                # turn that called get_stock and inventory_policy on the whole warehouse)
+                return _error_answer("השאלה דרשה יותר מדי נתונים בבת אחת, והבקשה גדולה מהמגבלה של הספק (413). "
+                                     "שואלים על פריט אחד או על כמה פריטים, או לוחצים על \"שיחה חדשה\": "
+                                     "כל השיחה נשלחת מחדש בכל שאלה.",
+                                     steps, requests + 1, new_history, kind="too_large")
             elif e.status_code == 400 and _is_invalid_tool_call(e):
                 # the model wrote a tool call that does not match the schema; Groq rejects it (tool_use_failed)
                 return _error_answer("המודל ניסה להפעיל כלי עם ארגומנטים לא תקינים. מנסחים את השאלה אחרת או בוחרים מודל אחר.",
