@@ -134,10 +134,16 @@ def correction_message(bad: list[str]) -> dict:
 
 
 # Openings of a retried answer that speak to the correction message, not to the user. The prompt
-# asks the model not to write them; this removes the ones it writes anyway.
-_RETRY_OPENERS = ("תודה על ההערה", "תודה על התיקון", "תודה על הבדיקה", "תודה שהערת", "סליחה",
-                  "מתנצל", "מתנצלת", "אני מתנצל", "אתה צודק", "את צודקת", "צודק", "צודקת",
-                  "המספרים הקודמים", "המספר הקודם", "התשובה הקודמת", "תיקון:", "בהמשך להערה")
+# asks the model not to write them; this removes the ones it writes anyway. Only whole phrases
+# about the correction: a bare "סליחה" or "מתנצלת" also opens a real refusal (review of PR 21).
+_RETRY_OPENERS = ("תודה על ההערה", "תודה על התיקון", "תודה על הבדיקה", "תודה שהערת",
+                  "סליחה על הטעות", "סליחה על הבלבול", "סליחה על אי ההבנה",
+                  "מתנצל על הטעות", "מתנצלת על הטעות", "מתנצל על הבלבול", "מתנצלת על הבלבול",
+                  "אתה צודק", "את צודקת", "המספרים הקודמים", "המספר הקודם", "התשובה הקודמת",
+                  "תיקון:", "בהמשך להערה")
+# A sentence that says what the agent will not do is part of the answer, whatever opens it.
+_REFUSAL_MARKERS = ("לא יכול", "לא יכולה", "אינני יכול", "איני יכול", "לא אוכל", "לא ניתן",
+                    "אין לי אפשרות", "מחוץ לתחום", "לא מורשה", "לא מורשית")
 _RETRY_LEADS = re.compile(r"^\s*(?:לפי הנתונים (?:האמיתיים|הנכונים|מהמערכת)|הנתונים (?:האמיתיים|הנכונים))\s*[:,\-—]\s*")
 _FIRST_SENTENCE = re.compile(r"^\s*([^\n.!?]*?[.!?:—]+)\s+(?=\S)")
 
@@ -146,7 +152,8 @@ def strip_retry_opening(answer: str) -> str:
     """Remove up to two opening sentences that thank for, or apologise about, the correction.
 
     Only for an answer written after correction_message. A sentence with a number is never
-    removed (it may be the answer itself), and the answer is never left empty.
+    removed (it may be the answer itself), nor is a sentence that refuses something, and the
+    answer is never left empty.
     """
     text = answer
     for _ in range(2):
@@ -154,7 +161,8 @@ def strip_retry_opening(answer: str) -> str:
         if not m:
             break
         sentence = m.group(1)
-        if any(ch.isdigit() for ch in sentence) or not any(o in sentence for o in _RETRY_OPENERS):
+        if (any(ch.isdigit() for ch in sentence) or any(r in sentence for r in _REFUSAL_MARKERS)
+                or not any(o in sentence for o in _RETRY_OPENERS)):
             break
         text = text[m.end():]
     text = _RETRY_LEADS.sub("", text, count=1)
