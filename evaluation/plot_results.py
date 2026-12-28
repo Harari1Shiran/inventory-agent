@@ -16,7 +16,7 @@ import textwrap
 from html import escape
 from pathlib import Path
 
-from evaluation.run_eval import RESULTS_DIR, latest_results, summarize
+from evaluation.run_eval import RESULTS_DIR, _pct, latest_results, summarize
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "results.svg"
 
@@ -25,13 +25,17 @@ CHOSEN, OTHER = "#534AB7", "#8E89AD"
 TEXT, MUTED, GRID = "#2E2A4A", "#6B6788", "#ECEAF5"
 FONT = "Rubik, Arial, sans-serif"
 
-# Narrow on purpose: on a 375px phone the chart shrinks to ~70%, so the smallest text (15px)
-# still shows at ~11px. Each model's numbers sit under its name instead of in their own column.
+# Narrow on purpose: on a 375px phone the chart is ~332px wide (~69%), so the smallest text
+# (18px) still shows at ~12.5px (review of PR 23: 15px came out at ~10px). Each model's numbers
+# sit under its name instead of in their own column.
 W = 480
 PLOT_L, PLOT_R = 28, 290          # the percent axis
 NAME_X = W - 16                   # model names and numbers (right edge, Hebrew page)
 TOP, ROW = 104, 84
-NOTE_CHARS = 46                   # wrap the bottom sentence at about this many characters
+NOTE_CHARS = 44                   # wrap the bottom sentence at about this many characters
+# Words that must stay on one line ("אי" / "אפשר" split across lines reads as a typo).
+# A no-break space joins them: textwrap splits only on ASCII whitespace.
+KEEP_TOGETHER = ("אי אפשר", "על סמך")
 
 
 def model_rows(results: list[dict]) -> list[dict]:
@@ -74,13 +78,19 @@ def axis_floor(rows: list[dict]) -> float:
     return max(0.0, math.floor(low * 10 + 1e-9) / 10)
 
 
+def wrap_note(sentence: str) -> list[str]:
+    for words in KEEP_TOGETHER:
+        sentence = sentence.replace(words, words.replace(" ", "\u00a0"))
+    return textwrap.wrap(sentence, NOTE_CHARS)
+
+
 def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
     lo = axis_floor(rows)
     x = lambda p: PLOT_L + (p - lo) / (1 - lo) * (PLOT_R - PLOT_L)  # noqa: E731
     n = rows[0]["R"] if rows else 0
     bottom = TOP + ROW * len(rows)
-    note = textwrap.wrap(overlap_note(rows), NOTE_CHARS)
-    H = bottom + 70 + 24 * len(note)
+    note = wrap_note(overlap_note(rows))
+    H = bottom + 74 + 26 * len(note)
 
     def text(tx, ty, s, size=14, color=TEXT, weight=400, anchor="end", rtl=False):
         d = ' direction="rtl"' if rtl else ' direction="ltr"'  # fixed even inside an RTL page
@@ -91,11 +101,12 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
            f'font-family="{FONT}" role="img" aria-labelledby="t d">',
            f'<title id="t">אחוז הצלחה לכל מודל עם רווח וילסון 95%</title>',
            f'<desc id="d">' + escape("; ".join(
-               f"{r['label']}: {r['c']}/{r['R']} ({100 * r['rate']:.1f}%), "
-               f"Wilson {100 * r['low']:.1f}%–{100 * r['high']:.1f}%" for r in rows)) + "</desc>",
+               # rounded as in RESULTS.md, README and the page's table (82%–99%, not 98.5%)
+               f"{r['label']}: {r['c']}/{r['R']} ({_pct(r['rate'])}), "
+               f"Wilson {_pct(r['low'])}–{_pct(r['high'])}" for r in rows)) + "</desc>",
            f'<rect width="{W}" height="{H}" fill="#FFFFFF"/>',
-           text(NAME_X, 36, "אחוז הצלחה לכל מודל", 22, weight=600, anchor="start", rtl=True),
-           text(NAME_X, 66, f"c/R על {n} שאלות, וקו השגיאה הוא רווח וילסון 95%", 16, MUTED,
+           text(NAME_X, 36, "אחוז הצלחה לכל מודל", 24, weight=600, anchor="start", rtl=True),
+           text(NAME_X, 66, f"c/R על {n} שאלות, וקו השגיאה הוא רווח וילסון 95%", 18, MUTED,
                 anchor="start", rtl=True)]
 
     # grid and axis
@@ -105,7 +116,7 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
         p = lo + k * step
         out.append(f'<line x1="{x(p):.1f}" y1="{TOP - 10}" x2="{x(p):.1f}" y2="{bottom}" '
                    f'stroke="{GRID}" stroke-width="1"/>')
-        out.append(text(x(p), bottom + 26, f"{round(100 * p)}%", 15, MUTED, anchor="middle"))
+        out.append(text(x(p), bottom + 26, f"{round(100 * p)}%", 18, MUTED, anchor="middle"))
         k += 1
     out.append(f'<line x1="{PLOT_L}" y1="{bottom}" x2="{PLOT_R}" y2="{bottom}" stroke="{MUTED}" '
                f'stroke-width="1"/>')
@@ -121,15 +132,15 @@ def render_svg(rows: list[dict], chosen_model: str | None = None) -> str:
                   f'stroke="{color}" stroke-width="2" stroke-linecap="round"/>' for xe in (x1, x2)),
                 f'<circle cx="{xc:.1f}" cy="{cy:.1f}" r="7" fill="{color}" stroke="#FFFFFF" '
                 f'stroke-width="2"/>',
-                text(NAME_X, cy - 8, r["label"], 18, CHOSEN if is_chosen else TEXT,
+                text(NAME_X, cy - 8, r["label"], 20, CHOSEN if is_chosen else TEXT,
                      weight=600 if is_chosen else 400),
-                text(NAME_X, cy + 16, f"{100 * r['rate']:.0f}%  ·  {r['c']}/{r['R']}", 16, TEXT,
+                text(NAME_X, cy + 16, f"{100 * r['rate']:.0f}%  ·  {r['c']}/{r['R']}", 18, TEXT,
                      weight=600 if is_chosen else 400)]
         if is_chosen:
-            out.append(text(NAME_X, cy + 37, "המודל שנבחר", 15, CHOSEN, weight=600,
+            out.append(text(NAME_X, cy + 37, "המודל שנבחר", 18, CHOSEN, weight=600,
                             anchor="start", rtl=True))
 
-    out += [text(NAME_X, bottom + 62 + 24 * j, line, 16, MUTED, anchor="start", rtl=True)
+    out += [text(NAME_X, bottom + 66 + 26 * j, line, 18, MUTED, anchor="start", rtl=True)
             for j, line in enumerate(note)]
     out.append("</svg>")
     return "\n".join(out) + "\n"

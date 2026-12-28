@@ -68,16 +68,34 @@ def test_no_results_returns_error(tmp_path):
 
 
 def test_text_stays_readable_on_a_phone(results, tmp_path):
-    """Amit's review of #13: on a 375px phone the chart shrinks; keep every text at least ~10px
-    there (page width minus padding, about 343px)."""
+    """Amit's review of #13, and of #23: on a 375px phone the chart is about 332px wide; keep
+    every text at least 12px there."""
     out = tmp_path / "r.svg"
     pr.main(["--results-dir", str(results), "--out", str(out), "--chosen", "Big"])
     root = ET.fromstring(out.read_text(encoding="utf-8"))
     width = float(root.get("viewBox").split()[2])
     sizes = [float(t.get("font-size")) for t in root.iter("{http://www.w3.org/2000/svg}text")]
-    assert min(sizes) * 343 / width >= 10
+    assert min(sizes) * 332 / width >= 12
 
 
 def test_note_says_where_the_selection_table_is():
     row = {"label": "A", "R": 37, "low": 0.86, "high": 0.99}
     assert "בטבלת הבחירה בדוח" in pr.overlap_note([row, dict(row, label="B")])
+
+
+def test_note_never_splits_ee_efshar():
+    """Review of #23: the line broke between "אי" and "אפשר"."""
+    row = {"label": "A", "R": 37, "low": 0.86, "high": 0.99}
+    lines = pr.wrap_note(pr.overlap_note([row, dict(row, label="B")]))
+    assert len(lines) > 1
+    assert not any(line.endswith("אי") for line in lines)
+    assert any("אי\u00a0אפשר" in line for line in lines)
+
+
+def test_description_is_rounded_like_the_table(results, tmp_path):
+    """Review of #23: the description said 98.5% where the table, README and RESULTS.md say 99%."""
+    out = tmp_path / "r.svg"
+    pr.main(["--results-dir", str(results), "--out", str(out), "--chosen", "Big"])
+    desc = ET.fromstring(out.read_text(encoding="utf-8")).find("{http://www.w3.org/2000/svg}desc").text
+    low, high = ev.wilson(36, 37)
+    assert f"Wilson {ev._pct(low)}–{ev._pct(high)}" in desc and "99.5%" in desc and ".1f" not in desc
