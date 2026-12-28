@@ -125,8 +125,40 @@ def correction_message(bad: list[str]) -> dict:
         "[בדיקה אוטומטית של האפליקציה, לא הודעה של המשתמש/ת] "
         f"המספרים האלה בתשובה שלך לא מופיעים באף תוצאה של כלי: {', '.join(bad)}. "
         "לפי כלל 2 כל מספר בתשובה מגיע מתוצאה של כלי. מפעילים את הכלי המתאים ועונים מחדש "
-        "רק עם מספרים מהתוצאות, או עונים בלי המספרים האלה. מספר שהמשתמש/ת כתב/ה בשאלה הוא לא תוצאה של כלי."
+        "רק עם מספרים מהתוצאות, או עונים בלי המספרים האלה. מספר שהמשתמש/ת כתב/ה בשאלה הוא לא תוצאה של כלי. "
+        # run of 27.12 (C8, Qwen): every retried answer opened with "תודה על ההערה — המספרים הקודמים
+        # שלי לא היו מהמערכת", to a user who never saw the first answer or this message
+        "המשתמש/ת לא רואה את ההודעה הזו ולא ראה/תה את התשובה הקודמת: כותבים את התשובה כאילו היא "
+        "הראשונה, בלי תודה, בלי התנצלות ובלי להזכיר תיקון, בדיקה או מספרים קודמים."
     )}
+
+
+# Openings of a retried answer that speak to the correction message, not to the user. The prompt
+# asks the model not to write them; this removes the ones it writes anyway.
+_RETRY_OPENERS = ("תודה על ההערה", "תודה על התיקון", "תודה על הבדיקה", "תודה שהערת", "סליחה",
+                  "מתנצל", "מתנצלת", "אני מתנצל", "אתה צודק", "את צודקת", "צודק", "צודקת",
+                  "המספרים הקודמים", "המספר הקודם", "התשובה הקודמת", "תיקון:", "בהמשך להערה")
+_RETRY_LEADS = re.compile(r"^\s*(?:לפי הנתונים (?:האמיתיים|הנכונים|מהמערכת)|הנתונים (?:האמיתיים|הנכונים))\s*[:,\-—]\s*")
+_FIRST_SENTENCE = re.compile(r"^\s*([^\n.!?]*?[.!?:—]+)\s+(?=\S)")
+
+
+def strip_retry_opening(answer: str) -> str:
+    """Remove up to two opening sentences that thank for, or apologise about, the correction.
+
+    Only for an answer written after correction_message. A sentence with a number is never
+    removed (it may be the answer itself), and the answer is never left empty.
+    """
+    text = answer
+    for _ in range(2):
+        m = _FIRST_SENTENCE.match(text)
+        if not m:
+            break
+        sentence = m.group(1)
+        if any(ch.isdigit() for ch in sentence) or not any(o in sentence for o in _RETRY_OPENERS):
+            break
+        text = text[m.end():]
+    text = _RETRY_LEADS.sub("", text, count=1)
+    return text.strip() or answer
 
 
 _WARNING_HEAD = "\n\n⚠️ בדיקה אוטומטית: המספרים "
