@@ -316,3 +316,10 @@ def test_first_answer_is_never_stripped(fake):
           _reply(content="סליחה על ההמתנה. נקודת ההזמנה היא 335.")])
     r = agent_module.run_agent([], "מה נקודת ההזמנה של SKU-017?", "groq", "m")
     assert r["answer"].startswith("סליחה על ההמתנה.")
+
+
+def test_app_service_level_is_a_default_the_user_can_change(fake):
+    client = fake([_reply(content="שלום")])
+    agent_module.run_agent([], "מעכשיו הכול ב-99%", "groq", "m", service_level=0.95)
+    system = client.sent[0]["messages"][0]["content"]
+    assert "0.95" in system and "ברירת המחדל" in system and "מבקש/ת בשיחה במפורש" in system

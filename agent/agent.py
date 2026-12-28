@@ -126,7 +126,11 @@ def _run(history: list[dict], user_message: str, provider: str, model: str,
 
     system = SYSTEM_PROMPT
     if service_level is not None:
-        system += f"\nרמת השירות שנבחרה באפליקציה: {service_level}. מעבירים אותה כ-service_level לכל קריאה ל-inventory_policy.\n"
+        # The app's level is the default, not a lock: "מעכשיו הכול ב-99%" in the chat is followed
+        # (review of PR 20, conversation C6), until the user asks for another level.
+        system += (f"\nרמת השירות שנבחרה באפליקציה: {service_level}. זו ברירת המחדל של service_level בכל "
+                   "קריאה ל-inventory_policy. אם המשתמש/ת מבקש/ת בשיחה במפורש רמת שירות אחרת (0.90, 0.95 "
+                   "או 0.99), משתמשים ברמה שביקש/ה, גם בתורות הבאות, עד שיבקש/תבקש רמה אחרת.\n")
     messages = [{"role": "system", "content": system}] + new_history
     earlier_answers = [m["content"] for m in history if m.get("role") == "assistant"]
     retried = False

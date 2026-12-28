@@ -218,3 +218,45 @@ def test_needs_tool_accepts_a_value_an_earlier_answer_gave():
     repeat = ans(f"עלות ההחזקה היא {exp:,.2f} ש\"ח.")
     assert rc.turn_correct(check, repeat, exp, earlier=[f"של SKU-012 היא {exp:,.2f} ש\"ח"])
     assert rc.turn_failure(check, repeat, exp, earlier=["עלות של SKU-005 היא 9,338.79"]) == "no_tool"
+
+
+def test_play_turn_passes_the_app_service_level(monkeypatch):
+    seen = []
+
+    def fake_agent(history, message, provider, model, service_level=None):
+        seen.append(service_level)
+        return {**ans("ok"), "history": history + [{"role": "user", "content": message},
+                                                  {"role": "assistant", "content": "ok"}]}
+
+    monkeypatch.setattr(rc, "run_agent", fake_agent)
+    rc.play_turn([], "מה נקודת ההזמנה?", MODEL)
+    assert seen == [0.95] == [rc.APP_SERVICE_LEVEL]
+
+
+def _saved(tmp_path, monkeypatch, sku_answer, ids, partial, stamp=None):
+    monkeypatch.setattr(rc, "run_agent", lambda h, m, p, mo, service_level=None: {
+        **ans(sku_answer), "history": h + [{"role": "user", "content": m}, {"role": "assistant", "content": sku_answer}],
+        "tokens": {"prompt": 10, "completion": 1, "max_prompt": 10}})
+    if stamp:
+        monkeypatch.setattr(rc, "datetime", type("D", (), {"now": staticmethod(lambda: stamp)}))
+    convs = [{"id": i, "title": i, "turns": [{"tests": "recall", "say": "?",
+                                              "check": {"kind": "mentions_sku", "sku": "SKU-017"}}]} for i in ids]
+    return rc.save(MODEL, [rc.play(c, MODEL, log=lambda *_: None) for c in convs], partial=partial, out_dir=tmp_path)
+
+
+def test_partial_runs_of_one_day_are_joined(tmp_path, monkeypatch):
+    from datetime import datetime
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C1", "C2"], True, datetime(2026, 12, 28, 10, 0, 0))
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C10", "C3"], True, datetime(2026, 12, 28, 11, 0, 0))
+    [day] = rc.latest(tmp_path)
+    assert [c["id"] for c in day["conversations"]] == ["C1", "C2", "C3", "C10"]
+    assert (day["summary"]["overall"]["c"], day["summary"]["overall"]["R"]) == (4, 4)
+    assert "4/4" in rc.write_report(rc.latest(tmp_path), tmp_path).read_text(encoding="utf-8")
+
+
+def test_a_conversation_played_again_keeps_the_later_run(tmp_path, monkeypatch):
+    from datetime import datetime
+    _saved(tmp_path, monkeypatch, "SKU-012", ["C1", "C2"], False)                       # C1 wrong
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C1"], True, datetime(2026, 12, 28, 12, 0, 0))  # C1 again
+    [day] = rc.latest(tmp_path)
+    assert [t["correct"] for c in day["conversations"] for t in c["turns"]] == [True, False]

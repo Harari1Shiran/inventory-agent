@@ -37,6 +37,9 @@ from .run_eval import _SKU, RETRIES, _clean, _pct, _same_args, _slug, numbers_in
 HERE = Path(__file__).resolve().parent
 CONVERSATIONS = HERE / "conversations.json"
 OUT_DIR = HERE / "results" / "conversations"
+# The level the app passes when nobody touches its selector (app.py, index=1). Without it the run
+# would test a prompt the app never sends (review of PR 20).
+APP_SERVICE_LEVEL = 0.95
 REQUESTS_PER_TURN = 1.8  # measured on the trial run of 27.12 (Qwen): a tool request and an answer
 DAILY_LIMIT = 100        # Groq free tier, requests per model per day
 
@@ -224,7 +227,7 @@ def play_turn(history: list[dict], say: str, model: dict) -> dict:
     same history; a stop after MAX_STEPS is the model's failure and is not."""
     spent = 0
     for attempt in range(RETRIES + 1):
-        result = run_agent(history, say, model["provider"], model["model"])
+        result = run_agent(history, say, model["provider"], model["model"], service_level=APP_SERVICE_LEVEL)
         spent += result["requests"]
         if error_kind(result) != "provider" or attempt == RETRIES:
             break
@@ -298,12 +301,32 @@ def save(model: dict, played: list[dict], partial: bool, out_dir: Path = OUT_DIR
 
 
 def latest(out_dir: Path = OUT_DIR) -> list[dict]:
-    newest = {}
+    """The newest day of every model, with the runs of that day put together.
+
+    A day's run is usually split with --ids (about 91 requests a model, 100 a day), so partial
+    runs of the same model and day are joined (review of PR 20). A conversation played twice that
+    day keeps its later run; the full run's file sorts before the partial ones.
+    """
+    days = {}
     for p in sorted(out_dir.glob("*.json")):
         data = json.loads(p.read_text(encoding="utf-8"))
-        if not data.get("partial") and data["date"] >= newest.get(data["model"], {}).get("date", ""):
-            newest[data["model"]] = data
-    return list(newest.values())
+        day = days.setdefault((data["model"], data["date"]), {**data, "parts": 0, "by_id": {}})
+        day["parts"] += 1
+        day["by_id"].update({c["id"]: c for c in data["conversations"]})
+    newest = {}
+    for (model, d), day in days.items():
+        if d >= newest.get(model, {}).get("date", ""):
+            newest[model] = day
+    out = []
+    for day in newest.values():
+        played = sorted(day.pop("by_id").values(), key=lambda c: _conversation_order(c["id"]))
+        out.append({**day, "partial": False, "conversations": played, "summary": summarize(played)})
+    return out
+
+
+def _conversation_order(cid: str):
+    digits = "".join(ch for ch in cid if ch.isdigit())
+    return (int(digits) if digits else 0, cid)
 
 
 def write_report(results: list[dict], out_dir: Path = OUT_DIR) -> Path:
