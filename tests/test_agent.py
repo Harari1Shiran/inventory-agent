@@ -248,3 +248,55 @@ def test_flagged_number_is_sent_back_on_the_next_turn(fake):
     fake([_reply(content="כאמור, 5."), _reply(content="כאמור, 5.")])
     second = agent_module.run_agent(first["history"], "אז מה נקודת ההזמנה?", "groq", "m")
     assert second["grounding"] == {"retried": True, "ungrounded": ["5"]}
+
+
+@pytest.mark.parametrize("answer,expected", [
+    # run of 27.12 (C8, Qwen), word for word
+    ("תודה על ההערה — המספרים הקודמים שלי לא היו מהמערכת. לפי הנתונים האמיתיים: עלות ההחזקה היא 9,338.79 ש\"ח.",
+     "עלות ההחזקה היא 9,338.79 ש\"ח."),
+    ("סליחה על הטעות. נקודת ההזמנה היא 335.", "נקודת ההזמנה היא 335."),
+    ("אתה צודק. תיקון: נקודת ההזמנה היא 335.", "נקודת ההזמנה היא 335."),
+    ("נקודת ההזמנה היא 335.", "נקודת ההזמנה היא 335."),                      # nothing to remove
+    ("סליחה, נקודת ההזמנה היא 335 ולא 300.", "סליחה, נקודת ההזמנה היא 335 ולא 300."),  # has a number: kept
+    ("תודה על ההערה.", "תודה על ההערה."),                                     # never left empty
+    # a real refusal is kept (review of PR 21)
+    ("סליחה, אני לא יכול לשלוח הזמנות לספק. אפשר להכין טיוטת הזמנה לאישור.",
+     "סליחה, אני לא יכול לשלוח הזמנות לספק. אפשר להכין טיוטת הזמנה לאישור."),
+    ("מתנצלת, זה מחוץ לתחום שלי. אפשר לבדוק מלאי.", "מתנצלת, זה מחוץ לתחום שלי. אפשר לבדוק מלאי."),
+    ("סליחה על הטעות, אני לא יכול לשלוח הזמנות לספק. אפשר להכין טיוטה.",
+     "אני לא יכול לשלוח הזמנות לספק. אפשר להכין טיוטה."),
+    ("תודה על ההערה. אני לא יכול לשלוח הזמנות לספק.", "אני לא יכול לשלוח הזמנות לספק."),
+    # the apology and the content in one sentence: only the apology goes (second review of PR 21)
+    ("סליחה על הטעות, הפריט הזה לא קיים במערכת. אפשר לבדוק את המק\"ט.",
+     "הפריט הזה לא קיים במערכת. אפשר לבדוק את המק\"ט."),
+    ("סליחה על הטעות, אין לי יכולת לחזות ביקוש. אפשר לבדוק נקודת הזמנה.",
+     "אין לי יכולת לחזות ביקוש. אפשר לבדוק נקודת הזמנה."),
+    ("אתה צודק, לא צריך להזמין את הפריט היום. המלאי מספיק.",
+     "לא צריך להזמין את הפריט היום. המלאי מספיק."),
+    ("אתה צודק שלא צריך להזמין היום. המלאי מספיק.",                         # not an opening: kept
+     "אתה צודק שלא צריך להזמין היום. המלאי מספיק."),
+    ("תיקון המלאי הושלם. אין צורך בהזמנה.", "תיקון המלאי הושלם. אין צורך בהזמנה."),  # an answer
+    ("המספרים הקודמים לא קיימים במערכת. אפשר לבדוק את המק\"ט.",               # refusal marker: kept
+     "המספרים הקודמים לא קיימים במערכת. אפשר לבדוק את המק\"ט."),
+])
+def test_strip_retry_opening(answer, expected):
+    assert grounding.strip_retry_opening(answer) == expected
+
+
+def test_retried_answer_does_not_thank_the_user(fake):
+    client = fake([_reply(content="עלות ההחזקה היא 9,000."),
+                   _reply(tool_calls=[_tool_call("get_stock", {"sku": "SKU-005"})]),
+                   _reply(content="תודה על ההערה — המספרים הקודמים שלי לא היו מהמערכת. "
+                                  "לפי הנתונים האמיתיים: עלות ההחזקה היא 9,338.79.")])
+    r = agent_module.run_agent([], "מה עלות ההחזקה של SKU-005?", "groq", "m")
+    assert r["answer"] == "עלות ההחזקה היא 9,338.79."
+    assert r["history"][-1]["content"] == r["answer"]
+    correction = [m for m in client.sent[-1]["messages"] if "בדיקה אוטומטית" in str(m.get("content"))][0]
+    assert "בלי תודה" in correction["content"]
+
+
+def test_first_answer_is_never_stripped(fake):
+    fake([_reply(tool_calls=[_tool_call("inventory_policy", {"sku": "SKU-017"})]),
+          _reply(content="סליחה על ההמתנה. נקודת ההזמנה היא 335.")])
+    r = agent_module.run_agent([], "מה נקודת ההזמנה של SKU-017?", "groq", "m")
+    assert r["answer"].startswith("סליחה על ההמתנה.")

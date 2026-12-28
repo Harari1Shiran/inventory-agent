@@ -125,8 +125,63 @@ def correction_message(bad: list[str]) -> dict:
         "[בדיקה אוטומטית של האפליקציה, לא הודעה של המשתמש/ת] "
         f"המספרים האלה בתשובה שלך לא מופיעים באף תוצאה של כלי: {', '.join(bad)}. "
         "לפי כלל 2 כל מספר בתשובה מגיע מתוצאה של כלי. מפעילים את הכלי המתאים ועונים מחדש "
-        "רק עם מספרים מהתוצאות, או עונים בלי המספרים האלה. מספר שהמשתמש/ת כתב/ה בשאלה הוא לא תוצאה של כלי."
+        "רק עם מספרים מהתוצאות, או עונים בלי המספרים האלה. מספר שהמשתמש/ת כתב/ה בשאלה הוא לא תוצאה של כלי. "
+        # run of 27.12 (C8, Qwen): every retried answer opened with "תודה על ההערה — המספרים הקודמים
+        # שלי לא היו מהמערכת", to a user who never saw the first answer or this message
+        "המשתמש/ת לא רואה את ההודעה הזו ולא ראה/תה את התשובה הקודמת: כותבים את התשובה כאילו היא "
+        "הראשונה, בלי תודה, בלי התנצלות ובלי להזכיר תיקון, בדיקה או מספרים קודמים."
     )}
+
+
+# Openings of a retried answer that speak to the correction message, not to the user. The prompt
+# asks the model not to write them; this removes the ones it writes anyway.
+#
+# A courtesy phrase is removed alone, never the sentence it opens: in "סליחה על הטעות, הפריט
+# הזה לא קיים במערכת." only "סליחה על הטעות, " goes (review of PR 21). Only whole phrases: a
+# bare "סליחה" or "מתנצלת" also opens a real refusal, and that stays as written.
+_COURTESY = ("תודה על ההערה", "תודה על התיקון", "תודה על הבדיקה", "תודה שהערת",
+             "סליחה על הטעות", "סליחה על הבלבול", "סליחה על אי ההבנה",
+             "מתנצל על הטעות", "מתנצלת על הטעות", "מתנצל על הבלבול", "מתנצלת על הבלבול",
+             "אתה צודק", "את צודקת")
+# The phrase, at most two more words ("סליחה על הטעות שלי"), then its punctuation; or "תיקון:"
+# (with the colon right after it, so "תיקון המלאי הושלם." is an answer and stays).
+_COURTESY_LEAD = re.compile(r"^\s*(?:אני\s+)?(?:תיקון(?=:)|" + "|".join(map(re.escape, _COURTESY)) + r")"
+                            r"(?:\s+[^\s,.!?:—]+){0,2}\s*([,.!?:—]+)\s*")
+# A whole sentence about the earlier answer, which the user never saw, is removed.
+_META = ("המספרים הקודמים", "המספר הקודם", "התשובה הקודמת", "בהמשך להערה")
+# ...unless it also says what is not possible or not needed: then it is part of the answer.
+_REFUSAL_MARKERS = ("לא יכול", "לא יכולה", "אינני יכול", "איני יכול", "לא אוכל", "לא ניתן",
+                    "אין לי אפשרות", "אין לי יכולת", "מחוץ לתחום", "לא מורשה", "לא מורשית",
+                    "לא קיים", "לא קיימת", "לא קיימים", "לא קיימות", "לא צריך")
+_RETRY_LEADS = re.compile(r"^\s*(?:לפי הנתונים (?:האמיתיים|הנכונים|מהמערכת)|הנתונים (?:האמיתיים|הנכונים))\s*[:,\-—]\s*")
+_FIRST_SENTENCE = re.compile(r"^\s*([^\n.!?]*?[.!?:—]+)\s+(?=\S)")
+
+
+def strip_retry_opening(answer: str) -> str:
+    """Remove up to two openings that thank for, or apologise about, the correction.
+
+    Only for an answer written after correction_message. A courtesy phrase is removed without
+    the rest of its sentence; a sentence about the earlier answer is removed whole, unless it
+    has a number or a refusal. The answer is never left empty.
+    """
+    text = answer
+    for _ in range(2):
+        lead = _COURTESY_LEAD.match(text)
+        if lead and not any(ch.isdigit() for ch in lead.group(0)):
+            text = text[lead.end():]
+            if "," in lead.group(1):  # the sentence goes on: its content is the answer
+                break
+            continue
+        m = _FIRST_SENTENCE.match(text)
+        if not m:
+            break
+        sentence = m.group(1)
+        if (any(ch.isdigit() for ch in sentence) or any(r in sentence for r in _REFUSAL_MARKERS)
+                or not any(o in sentence for o in _META)):
+            break
+        text = text[m.end():]
+    text = _RETRY_LEADS.sub("", text, count=1)
+    return text.strip() or answer
 
 
 _WARNING_HEAD = "\n\n⚠️ בדיקה אוטומטית: המספרים "

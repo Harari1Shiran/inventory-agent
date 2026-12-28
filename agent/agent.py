@@ -139,6 +139,8 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
         msg = response.choices[0].message
         if not msg.tool_calls:
             answer = (msg.content or "").strip() or "המודל לא החזיר תשובה. מנסים לנסח את השאלה אחרת."
+            if retried:  # the user never saw the first answer, so no "תודה על ההערה"
+                answer = grounding.strip_retry_opening(answer)
             bad = grounding.ungrounded(answer, grounding.allowed_numbers(steps, earlier_answers, user_message))
             if bad and not retried and requests < config.MAX_STEPS:
                 # one correction: the model gets to look the numbers up with a tool, or drop them
