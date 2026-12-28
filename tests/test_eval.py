@@ -79,6 +79,12 @@ def test_count_of_items_to_order():
     ("לא צריך להזמין היום. יש להזמין כשמצב המלאי יורד לנקודת ההזמנה.", False, True),
     ("כן, צריך להזמין.\nאם המלאי היה מעל נקודת ההזמנה, לא צריך להזמין.", True, False),
     ("המלאי הנוכחי 500 יחידות.", False, False),
+    # conversation run of 28.12: a "yes" without "צריך"/"מומלץ"
+    ("רצועות קשירה (SKU-012) מצביעות על צורך בהזמנה היום:\n- מצב מלאי = 219", True, False),
+    ("יש צורך להזמין 177 יחידות.", True, False),
+    ("נדרש להזמין היום.", True, False),
+    ("אין צורך בהזמנה היום.", False, True),
+    ("לא נדרש להזמין כרגע.", False, True),
 ])
 def test_says_yes_no(text, yes, no):
     assert ev.says_yes_no(text) == (yes, no)
