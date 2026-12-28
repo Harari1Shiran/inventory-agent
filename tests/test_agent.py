@@ -101,6 +101,22 @@ def test_bad_request_kinds(monkeypatch, body, kind):
     assert r["error"] and r["error_kind"] == kind and "Traceback" not in r["answer"]
 
 
+@pytest.mark.parametrize("status,body", [
+    (413, {"error": {"code": "request_too_large", "message": "Request Entity Too Large"}}),
+    (400, {"error": {"code": "context_length_exceeded"}}),
+])
+def test_request_too_large_suggests_a_smaller_question(monkeypatch, status, body):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    def create(**kwargs):
+        raise _status_error(status, body)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(agent_module, "OpenAI", lambda **kw: client)
+    r = agent_module.run_agent([], "מה המצב של כל המחסן?", "groq", "m")
+    assert r["error"] and r["error_kind"] == "too_large"
+    assert "פריט אחד" in r["answer"] and "שיחה חדשה" in r["answer"] and "מנסים שוב" not in r["answer"]
+
+
 def test_missing_key_is_a_message(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
@@ -250,6 +266,22 @@ def test_flagged_number_is_sent_back_on_the_next_turn(fake):
     assert second["grounding"] == {"retried": True, "ungrounded": ["5"]}
 
 
+def test_counts_the_tokens_of_every_request(fake):
+    first = _reply(tool_calls=[_tool_call("get_stock", {"sku": "SKU-017"})])
+    first.usage = SimpleNamespace(prompt_tokens=900, completion_tokens=20)
+    on_hand = agent_module.run_tool("get_stock", {"sku": "SKU-017"})["on_hand"]
+    second = _reply(content=f"יש {on_hand} יחידות.")
+    second.usage = SimpleNamespace(prompt_tokens=1100, completion_tokens=10)
+    fake([first, second])
+    r = agent_module.run_agent([], "כמה יש?", "groq", "m")
+    assert r["tokens"] == {"prompt": 2000, "completion": 30, "max_prompt": 1100}
+
+
+def test_tokens_are_zero_when_the_provider_reports_none(fake):
+    fake([_reply(content="שלום")])
+    assert agent_module.run_agent([], "היי", "groq", "m")["tokens"]["max_prompt"] == 0
+
+
 @pytest.mark.parametrize("answer,expected", [
     # run of 27.12 (C8, Qwen), word for word
     ("תודה על ההערה — המספרים הקודמים שלי לא היו מהמערכת. לפי הנתונים האמיתיים: עלות ההחזקה היא 9,338.79 ש\"ח.",
@@ -300,3 +332,10 @@ def test_first_answer_is_never_stripped(fake):
           _reply(content="סליחה על ההמתנה. נקודת ההזמנה היא 335.")])
     r = agent_module.run_agent([], "מה נקודת ההזמנה של SKU-017?", "groq", "m")
     assert r["answer"].startswith("סליחה על ההמתנה.")
+
+
+def test_app_service_level_is_a_default_the_user_can_change(fake):
+    client = fake([_reply(content="שלום")])
+    agent_module.run_agent([], "מעכשיו הכול ב-99%", "groq", "m", service_level=0.95)
+    system = client.sent[0]["messages"][0]["content"]
+    assert "0.95" in system and "ברירת המחדל" in system and "מבקש/ת בשיחה במפורש" in system

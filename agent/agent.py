@@ -71,6 +71,29 @@ def _parse_args(raw) -> dict:
 
 def run_agent(history: list[dict], user_message: str, provider: str, model: str,
               service_level: float | None = None) -> dict:
+    """Answer one user message. See _run() for what comes back; this adds "tokens".
+
+    "tokens": {"prompt", "completion", "max_prompt"} as the provider reported them for this turn.
+    max_prompt is the largest single request: it grows with the conversation, and on Groq's free
+    tier one request must fit in the tokens-per-minute limit (8K), so a long conversation is
+    measured by it.
+    """
+    tokens = {"prompt": 0, "completion": 0, "max_prompt": 0}
+    result = _run(history, user_message, provider, model, service_level, tokens)
+    result["tokens"] = tokens
+    return result
+
+
+def _count_tokens(response, tokens: dict) -> None:
+    usage = getattr(response, "usage", None)
+    prompt = getattr(usage, "prompt_tokens", 0) or 0
+    tokens["prompt"] += prompt
+    tokens["completion"] += getattr(usage, "completion_tokens", 0) or 0
+    tokens["max_prompt"] = max(tokens["max_prompt"], prompt)
+
+
+def _run(history: list[dict], user_message: str, provider: str, model: str,
+         service_level: float | None, tokens: dict) -> dict:
     """Answer one user message.
 
     history: earlier turns as [{"role": "user" | "assistant", "content": str}, ...].
@@ -103,7 +126,11 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
 
     system = SYSTEM_PROMPT
     if service_level is not None:
-        system += f"\nרמת השירות שנבחרה באפליקציה: {service_level}. מעבירים אותה כ-service_level לכל קריאה ל-inventory_policy.\n"
+        # The app's level is the default, not a lock: "מעכשיו הכול ב-99%" in the chat is followed
+        # (review of PR 20, conversation C6), until the user asks for another level.
+        system += (f"\nרמת השירות שנבחרה באפליקציה: {service_level}. זו ברירת המחדל של service_level בכל "
+                   "קריאה ל-inventory_policy. אם המשתמש/ת מבקש/ת בשיחה במפורש רמת שירות אחרת (0.90, 0.95 "
+                   "או 0.99), משתמשים ברמה שביקש/ה, גם בתורות הבאות, עד שיבקש/תבקש רמה אחרת.\n")
     messages = [{"role": "system", "content": system}] + new_history
     earlier_answers = [m["content"] for m in history if m.get("role") == "assistant"]
     retried = False
@@ -125,6 +152,14 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
                 msg = "מפתח ה-API נדחה. בודקים שהמפתח ב-.env נכון ובתוקף."
             elif e.status_code == 404:
                 msg = f"המודל {model} לא נמצא אצל הספק. בוחרים מודל אחר."
+            elif e.status_code == 413 or getattr(e, "code", None) == "context_length_exceeded":
+                # the request (history + tool results) is over the provider's size limit; asking
+                # again sends the same request, so "מנסים שוב" would not help (Amit, 28.12: one
+                # turn that called get_stock and inventory_policy on the whole warehouse)
+                return _error_answer("השאלה דרשה יותר מדי נתונים בבת אחת, והבקשה גדולה מהמגבלה של הספק (413). "
+                                     "שואלים על פריט אחד או על כמה פריטים, או לוחצים על \"שיחה חדשה\": "
+                                     "כל השיחה נשלחת מחדש בכל שאלה.",
+                                     steps, requests + 1, new_history, kind="too_large")
             elif e.status_code == 400 and _is_invalid_tool_call(e):
                 # the model wrote a tool call that does not match the schema; Groq rejects it (tool_use_failed)
                 return _error_answer("המודל ניסה להפעיל כלי עם ארגומנטים לא תקינים. מנסחים את השאלה אחרת או בוחרים מודל אחר.",
@@ -135,6 +170,7 @@ def run_agent(history: list[dict], user_message: str, provider: str, model: str,
         except APIError:
             return _error_answer("שגיאה בתקשורת עם המודל. מנסים שוב.", steps, requests + 1, new_history)
         requests += 1
+        _count_tokens(response, tokens)
 
         msg = response.choices[0].message
         if not msg.tool_calls:
