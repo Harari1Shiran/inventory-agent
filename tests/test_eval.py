@@ -92,6 +92,8 @@ def test_count_of_items_to_order():
     ("לא קיים צורך בהזמנה היום.", False, True),
     ("המלאי לא מספיק, יש צורך בהזמנה.", True, False),
     ("המלאי לא מספיק יש צורך בהזמנה.", True, False),
+    ("המלאי לא מספיק ויש צורך בהזמנה.", True, False),
+    ("המלאי לא מספיק כך שיש צורך להזמין.", True, False),
 ])
 def test_says_yes_no(text, yes, no):
     assert ev.says_yes_no(text) == (yes, no)
