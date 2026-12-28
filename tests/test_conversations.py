@@ -208,3 +208,13 @@ def test_follow_ups_in_the_repo_file_ask_for_a_new_value():
     convs = {c["id"]: c for c in rc.load_conversations()}
     for cid, n in [("C8", 2), ("C8", 3), ("C8", 4), ("C7", 7), ("C7", 8)]:
         assert convs[cid]["turns"][n - 1]["check"].get("needs_tool"), (cid, n)
+
+
+def test_needs_tool_accepts_a_value_an_earlier_answer_gave():
+    # run of 28.12, C8 turn 3: turn 2 looked up both items, so "ושל הראשון?" needs no new call
+    check = {"kind": "number_in_answer", "tool": "get_stock", "args": {"sku": "SKU-012"},
+             "field": "annual_holding_cost", "tolerance": 1, "needs_tool": True}
+    exp = rc.expected_turn(check)
+    repeat = ans(f"עלות ההחזקה היא {exp:,.2f} ש\"ח.")
+    assert rc.turn_correct(check, repeat, exp, earlier=[f"של SKU-012 היא {exp:,.2f} ש\"ח"])
+    assert rc.turn_failure(check, repeat, exp, earlier=["עלות של SKU-005 היא 9,338.79"]) == "no_tool"

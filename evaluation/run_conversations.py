@@ -32,7 +32,7 @@ from agent.agent import run_agent
 from tools import run_tool
 from tools.inventory import normalize_sku
 
-from .run_eval import _SKU, RETRIES, _clean, _pct, _same_args, _slug, error_kind, expected_for, is_correct, skus_in, wilson
+from .run_eval import _SKU, RETRIES, _clean, _pct, _same_args, _slug, numbers_in, error_kind, expected_for, is_correct, skus_in, wilson
 
 HERE = Path(__file__).resolve().parent
 CONVERSATIONS = HERE / "conversations.json"
@@ -89,19 +89,21 @@ def expected_turn(check: dict | None):
     return expected_for(check)
 
 
-def turn_correct(check: dict, result: dict, expected) -> bool:
+def turn_correct(check: dict, result: dict, expected, earlier: list[str] = ()) -> bool:
     """The answer is right, and with needs_tool the agent also looked the value up.
 
     needs_tool is for a follow-up that asks for a value no earlier answer gave ("ומה עלות ההחזקה
     של השני?"): the agent must turn "השני" into the right SKU in a tool call. Without it, a model
-    that repeats a number from its own earlier answer would pass without showing that.
+    that invents a number from memory would pass by luck. A value that an earlier answer of this
+    conversation already gave also counts (`earlier`): in the run of 28.12 Qwen looked up both
+    items in turn 2, and repeating that in turn 3 is right.
     """
     if not _answer_correct(check, result, expected):
         return False
-    return not check.get("needs_tool") or _called(check, result, expected)
+    return not check.get("needs_tool") or _called(check, result, expected, earlier)
 
 
-def _called(check: dict, result: dict, expected=None) -> bool:
+def _called(check: dict, result: dict, expected=None, earlier: list[str] = ()) -> bool:
     """The agent looked the value up in this turn: a step ran the check's tool with the check's
     SKU and service level, or any step's result holds the expected value (get_stock without a
     SKU returns every item, and mean_daily is in inventory_policy too)."""
@@ -111,7 +113,9 @@ def _called(check: dict, result: dict, expected=None) -> bool:
         return True
     if isinstance(expected, (int, float)) and not isinstance(expected, bool):
         tol = check.get("tolerance", 0 if float(expected).is_integer() else 0.01)
-        return any(_holds(s.get("result"), check.get("field"), float(expected), tol) for s in steps)
+        if any(_holds(s.get("result"), check.get("field"), float(expected), tol) for s in steps):
+            return True
+        return any(abs(n - float(expected)) <= tol + 1e-9 for a in earlier for n in numbers_in(a))
     return False
 
 
@@ -126,13 +130,13 @@ def _holds(value, field: str | None, expected: float, tol: float) -> bool:
     return False
 
 
-def turn_failure(check: dict, result: dict, expected) -> str | None:
+def turn_failure(check: dict, result: dict, expected, earlier: list[str] = ()) -> str | None:
     """Why a scored turn failed, or None when it is correct."""
-    if turn_correct(check, result, expected):
+    if turn_correct(check, result, expected, earlier):
         return None
     if result.get("error"):
         return error_kind(result) or "provider"
-    if check.get("needs_tool") and not _called(check, result, expected):
+    if check.get("needs_tool") and not _called(check, result, expected, earlier):
         same_tool = [s for s in result.get("steps", []) if s["tool"] == check["tool"]]
         return "wrong_argument" if same_tool else "no_tool"
     return "wrong_answer"
@@ -235,7 +239,8 @@ def play(conversation: dict, model: dict, sleep: float = 0.0, log=print) -> dict
         check = t.get("check")
         expected = expected_turn(check)
         result = play_turn(history, t["say"], model)
-        failure = None if check is None else turn_failure(check, result, expected)
+        earlier = [m["content"] for m in history if m.get("role") == "assistant"]
+        failure = None if check is None else turn_failure(check, result, expected, earlier)
         correct = None if check is None else failure is None
         tokens = result.get("tokens", {})
         turns.append({
