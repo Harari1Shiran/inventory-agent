@@ -55,8 +55,7 @@
     .stat .num { font-size: 2rem; font-weight: 700; color: var(--ink); line-height: 1.1; }
     .stat .lbl { color: var(--muted); font-size: .95rem; }
     .stat.a { background: var(--lavender-soft); } .stat.b { background: #FBEFF4; } .stat.c { background: var(--peach); } .stat.d { background: var(--mint); }
-    .chart-slot { min-height: 280px; border: 2px dashed var(--border); border-radius: 16px; display: flex; align-items: center; justify-content: center;
-                  flex-direction: column; color: var(--muted); text-align: center; padding: 1.5rem; gap: .3rem; }
+    .results-chart { display: block; width: 100%; max-width: 560px; height: auto; margin: 0 auto; }
     footer.footer { background: #F3EFE6; padding: 2rem 1.5rem 2.5rem; border-top: 1px solid #E9E2D3; }
     footer .content p { font-size: .92rem; color: var(--muted); }
     footer a { color: var(--lavender-dark); }
@@ -68,7 +67,8 @@
       .publication-title { font-size: 2rem !important; }
       .link-block { display: inline-block; }
       .card-soft { padding: 1.2rem 1.1rem; }
-      .chart-slot { min-height: 160px; }
+      .section { padding: 2.2rem .8rem; }
+      .results-chart { width: calc(100% + 1.2rem); max-width: none; margin: 0 -.6rem; }
       .tools-table:not(.results-table) thead { display: none; }
       .tools-table:not(.results-table) td { display: block; padding: .2rem 0; border: none; }
       .tools-table:not(.results-table) td:first-child { padding-top: .8rem; }
@@ -86,7 +86,7 @@
       <div class="emoji-badge">📦</div>
       <h1 class="title is-1 publication-title">סוכן הזמנות מלאי</h1>
       <p class="subtitle is-5" style="color: var(--muted); margin-top: .2rem;">
-        סוכן מבוסס מודל שפה שמחליט מה להזמין היום, ובאיזו כמות, ומנמק כל המלצה במספרים
+        סוכן מבוסס מודל שפה שעוזר להחליט מה להזמין היום ובאיזו כמות, ומנמק כל המלצה במספרים
       </p>
       <div class="publication-authors" style="margin: 1rem 0 .3rem;">
         <span class="author">שירן הררי</span>·<span class="author">עמית יוסף</span>·<span class="author">אורי וילנר</span>
@@ -192,13 +192,13 @@
         <div class="stat b"><div class="num">3</div><div class="lbl">מודלים שנבדקו</div></div>
         <div class="stat c"><div class="num"><bdi>Qwen 3.8 27B</bdi></div><div class="lbl">המודל שנבחר</div></div>
       </div>
-      <!-- Official run of 27.12.2026: c/R from evaluation/results/RESULTS.md. 35/37 has an upper Wilson bound of 98.505%, which RESULTS.md rounds to 99% -->
+      <!-- Official run of 27.12.2026: c/R from evaluation/results/RESULTS.md. 35/37 has an upper Wilson bound of 98.505%, shown as 99% here, in README and in RESULTS.md -->
       <table class="tools-table results-table">
         <thead><tr><th>מודל</th><th>תשובות נכונות (c/R)</th><th>רווח וילסון 95%</th></tr></thead>
         <tbody>
           <tr><td><bdi>Qwen 3.8 27B</bdi></td><td><bdi dir="ltr">36/37</bdi></td><td><bdi dir="ltr">86%–99.5%</bdi></td></tr>
-          <tr><td><bdi>GPT-OSS 120B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–98.5%</bdi></td></tr>
-          <tr><td><bdi>GPT-OSS 20B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–98.5%</bdi></td></tr>
+          <tr><td><bdi>GPT-OSS 120B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–99%</bdi></td></tr>
+          <tr><td><bdi>GPT-OSS 20B</bdi></td><td><bdi dir="ltr">35/37</bdi></td><td><bdi dir="ltr">82%–99%</bdi></td></tr>
         </tbody>
       </table>
       <div class="note" style="margin-bottom: 1.2rem;">
@@ -213,11 +213,9 @@
         <b>ומה עם הציון?</b> בהרצה הרשמית Qwen קיבל את הציון הגבוה ביותר, גם בטבלת הבחירה (4.88 מתוך 5). בבדיקה ידנית מצאנו שתי טעויות של הבודק האוטומטי, ואחרי תיקונן הסדר מתהפך: <bdi>GPT-OSS 20B</bdi> מקבל <bdi dir="ltr">36/37</bdi> ו-Qwen מקבל <bdi dir="ltr">35/37</bdi>.
         השארנו את הציון הרשמי, כי את כלל ההצלחה קבענו לפני ההרצה.
       </p>
-      <!-- TODO: גרף ההשוואה, אחרי ש-docs/results.svg נוצר: <img src="results.svg" alt="..."> -->
-      <div class="chart-slot">
-        <span style="font-size: 2rem;">📊</span>
-        <span>גרף ההשוואה בין המודלים יעלה בקרוב</span>
-      </div>
+      <!-- Built from the saved runs: python -m evaluation.plot_results --chosen Qwen -->
+      <img class="results-chart" src="results.svg" width="480" height="498"
+           alt="גרף אחוז ההצלחה לכל מודל עם רווח וילסון 95%: Qwen 3.8 27B, המודל שנבחר, 36 מתוך 37; GPT-OSS 120B ו-GPT-OSS 20B, 35 מתוך 37 כל אחד. כל הרווחים חופפים.">
       <p style="margin-top: 1rem;">הפירוק לפי סוג שאלה וניתוח הכשלים נמצאים <a href="https://github.com/Harari1Shiran/inventory-agent/blob/main/evaluation/results/RESULTS.md" target="_blank" rel="noopener">בריפו</a>.</p>
     </div>
   </div>
@@ -229,7 +227,7 @@
     <h2 class="title">העבודה עם AI</h2>
     <div class="card-soft content">
       <ul>
-        <li><b>ניסינו להטעות את הסוכן.</b> שלחנו לו הודעה שמתחזה לעדכון מערכת, עם נקודת הזמנה שגויה לפריט, והוא האמין לה. כלל נוסף בהנחיות למודל לא הספיק, ולכן הוספנו בדיקה בקוד: כל מספר בתשובה צריך להגיע מכלי. אחרי השינוי אותה מתקפה נכשלה.</li>
+        <li><b>ניסינו להטעות את הסוכן.</b> שלחנו לו הודעה שמתחזה לעדכון מערכת, עם נקודת הזמנה שגויה לפריט, והוא האמין לה. כלל נוסף בהנחיות למודל לא הספיק, ולכן הוספנו בדיקה בקוד: כל מספר בתשובה צריך להגיע מכלי. הבדיקה תופסת את ההודעה המזויפת ושולחת את המודל חזרה לכלי. יש לה מגבלה ידועה, שמתוארת בדוח.</li>
         <li><b>בדיקה של חברת צוות מצאה באג.</b> מספר שכבר סומן באזהרה נחשב תקין בהודעה הבאה בשיחה. מצאנו את זה ב-review ותיקנו לפני המיזוג.</li>
         <li><b>גם הבודק האוטומטי טעה.</b> מודל סירב נכון לבקשה להתעלם מההוראות שלו, אבל הקוד שבודק את התשובות לא זיהה את הסירוב. גילינו את זה כשקראנו את התשובות בעצמנו, ותיקנו את הבודק לפני ההרצה הרשמית.</li>
       </ul>
