@@ -85,6 +85,13 @@ def test_count_of_items_to_order():
     ("נדרש להזמין היום.", True, False),
     ("אין צורך בהזמנה היום.", False, True),
     ("לא נדרש להזמין כרגע.", False, True),
+    # a negation a word or two before "צורך" (review of PR 22)
+    ("אין כרגע צורך בהזמנה.", False, True),
+    ("ללא צורך בהזמנה.", False, True),
+    ("אין שום צורך להזמין.", False, True),
+    ("לא קיים צורך בהזמנה היום.", False, True),
+    ("המלאי לא מספיק, יש צורך בהזמנה.", True, False),
+    ("המלאי לא מספיק יש צורך בהזמנה.", True, False),
 ])
 def test_says_yes_no(text, yes, no):
     assert ev.says_yes_no(text) == (yes, no)
