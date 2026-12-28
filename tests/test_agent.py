@@ -101,6 +101,22 @@ def test_bad_request_kinds(monkeypatch, body, kind):
     assert r["error"] and r["error_kind"] == kind and "Traceback" not in r["answer"]
 
 
+@pytest.mark.parametrize("status,body", [
+    (413, {"error": {"code": "request_too_large", "message": "Request Entity Too Large"}}),
+    (400, {"error": {"code": "context_length_exceeded"}}),
+])
+def test_request_too_large_suggests_a_smaller_question(monkeypatch, status, body):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    def create(**kwargs):
+        raise _status_error(status, body)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(agent_module, "OpenAI", lambda **kw: client)
+    r = agent_module.run_agent([], "מה המצב של כל המחסן?", "groq", "m")
+    assert r["error"] and r["error_kind"] == "too_large"
+    assert "פריט אחד" in r["answer"] and "שיחה חדשה" in r["answer"] and "מנסים שוב" not in r["answer"]
+
+
 def test_missing_key_is_a_message(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     r = agent_module.run_agent([], "שאלה", "groq", "m")
