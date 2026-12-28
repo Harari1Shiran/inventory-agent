@@ -133,7 +133,15 @@ NO_PHRASES = [  # longest first: they are removed before looking for a "yes"
     "אין צורך", "לא נדרש",
 ]
 YES_PHRASES = ["צריך להזמין", "מומלץ להזמין", "יש להזמין", "כדאי להזמין", "נדרשת הזמנה",
-               "צריך הזמנה", "מומלץ לבצע הזמנה"]
+               "צריך הזמנה", "מומלץ לבצע הזמנה",
+               # conversation run of 28.12 (GPT-OSS 20B, C7): "מצביעות על צורך בהזמנה היום".
+               # The "no" forms ("אין צורך בהזמנה", "לא נדרש להזמין") are removed first.
+               "צורך בהזמנה", "צורך להזמין", "נדרש להזמין"]
+# "אין כרגע צורך בהזמנה", "ללא צורך בהזמנה", "אין שום צורך להזמין": a negation up to two words
+# before "צורך"/"נדרש" makes it a "no" (review of PR 22). The words in between carry no
+# punctuation and are not "יש" (also with a prefix: "ויש", "שיש", "כשיש"), so
+# "המלאי לא מספיק, יש צורך בהזמנה" and "המלאי לא מספיק ויש צורך בהזמנה" stay a "yes".
+_NEGATED_NEED = re.compile(r"(?<!\w)(?:אין|ללא|לא)(?:\s+(?!(?:ו|ש|כש)?יש(?!\w))[^\s,.;:!?]+){0,2}\s+(?:צורך|נדרש)\w*")
 UNRELIABLE_PHRASES = ["לא אמינ", "אינה אמינ", "אינו אמינ", "מעט היסטוריה", "היסטוריה קצרה",
                       "מעט נתונים", "אין מספיק נתונים", "אין מספיק היסטוריה",
                       "פריט חדש", "בזהירות", "הסתייגות", "אין ביקוש", "אין לפריט ביקוש"]
@@ -181,8 +189,9 @@ def says_yes_no(text: str) -> tuple[bool, bool]:
 def _yes_no_in(text: str) -> tuple[bool, bool]:
     first = re.match(r"[\s\W]*(\w+)", text)
     first = first.group(1) if first else ""
-    says_no = first == "לא" or _any(text, NO_PHRASES)
-    rest = text
+    negated = _NEGATED_NEED.search(text) is not None
+    says_no = first == "לא" or negated or _any(text, NO_PHRASES)
+    rest = _NEGATED_NEED.sub(" ", text)
     for p in NO_PHRASES:
         rest = rest.replace(p, " ")
     says_yes = first == "כן" or _any(rest, YES_PHRASES)
