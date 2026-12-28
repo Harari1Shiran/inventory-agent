@@ -216,7 +216,8 @@ def budget_note(conversations: list[dict]) -> str:
         total += need
         lines.append(f"  {c['id']}: {len(c['turns'])} turns, about {need} requests")
     lines.append(f"about {total} requests per model (limit {DAILY_LIMIT} a day)"
-                 + ("; split the run with --ids" if total > DAILY_LIMIT * 0.8 else ""))
+                 + ("; split the run with --ids, over two days if needed, then --report"
+                    if total > DAILY_LIMIT * 0.8 else ""))
     return "\n".join(lines)
 
 
@@ -301,26 +302,26 @@ def save(model: dict, played: list[dict], partial: bool, out_dir: Path = OUT_DIR
 
 
 def latest(out_dir: Path = OUT_DIR) -> list[dict]:
-    """The newest day of every model, with the runs of that day put together.
+    """Every model's runs put together, one result per model.
 
-    A day's run is usually split with --ids (about 91 requests a model, 100 a day), so partial
-    runs of the same model and day are joined (review of PR 20). A conversation played twice that
-    day keeps its later run; the full run's file sorts before the partial ones.
+    A full run is about 91-116 requests a model and the free tier allows 100 a day, so a run is
+    split with --ids, sometimes over two days. All runs of a model are joined, across days too
+    (review of PR 20). A conversation played more than once keeps its latest run: files are read
+    by date, and within a day the full run's file sorts before the partial ones.
     """
-    days = {}
-    for p in sorted(out_dir.glob("*.json")):
-        data = json.loads(p.read_text(encoding="utf-8"))
-        day = days.setdefault((data["model"], data["date"]), {**data, "parts": 0, "by_id": {}})
-        day["parts"] += 1
-        day["by_id"].update({c["id"]: c for c in data["conversations"]})
-    newest = {}
-    for (model, d), day in days.items():
-        if d >= newest.get(model, {}).get("date", ""):
-            newest[model] = day
+    runs = {}
+    files = [(json.loads(p.read_text(encoding="utf-8")), p.name) for p in out_dir.glob("*.json")]
+    for data, _ in sorted(files, key=lambda f: (f[0]["date"], f[1])):
+        run = runs.setdefault(data["model"], {**data, "parts": 0, "dates": [], "by_id": {}})
+        run["parts"] += 1
+        run["date"] = data["date"]
+        if data["date"] not in run["dates"]:
+            run["dates"].append(data["date"])
+        run["by_id"].update({c["id"]: c for c in data["conversations"]})
     out = []
-    for day in newest.values():
-        played = sorted(day.pop("by_id").values(), key=lambda c: _conversation_order(c["id"]))
-        out.append({**day, "partial": False, "conversations": played, "summary": summarize(played)})
+    for run in runs.values():
+        played = sorted(run.pop("by_id").values(), key=lambda c: _conversation_order(c["id"]))
+        out.append({**run, "partial": False, "conversations": played, "summary": summarize(played)})
     return out
 
 

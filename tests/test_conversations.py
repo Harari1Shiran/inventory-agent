@@ -233,12 +233,14 @@ def test_play_turn_passes_the_app_service_level(monkeypatch):
     assert seen == [0.95] == [rc.APP_SERVICE_LEVEL]
 
 
-def _saved(tmp_path, monkeypatch, sku_answer, ids, partial, stamp=None):
+def _saved(tmp_path, monkeypatch, sku_answer, ids, partial, stamp=None, day=None):
     monkeypatch.setattr(rc, "run_agent", lambda h, m, p, mo, service_level=None: {
         **ans(sku_answer), "history": h + [{"role": "user", "content": m}, {"role": "assistant", "content": sku_answer}],
         "tokens": {"prompt": 10, "completion": 1, "max_prompt": 10}})
     if stamp:
         monkeypatch.setattr(rc, "datetime", type("D", (), {"now": staticmethod(lambda: stamp)}))
+    if day:
+        monkeypatch.setattr(rc, "date", type("T", (), {"today": staticmethod(lambda: day)}))
     convs = [{"id": i, "title": i, "turns": [{"tests": "recall", "say": "?",
                                               "check": {"kind": "mentions_sku", "sku": "SKU-017"}}]} for i in ids]
     return rc.save(MODEL, [rc.play(c, MODEL, log=lambda *_: None) for c in convs], partial=partial, out_dir=tmp_path)
@@ -260,3 +262,22 @@ def test_a_conversation_played_again_keeps_the_later_run(tmp_path, monkeypatch):
     _saved(tmp_path, monkeypatch, "SKU-017", ["C1"], True, datetime(2026, 12, 28, 12, 0, 0))  # C1 again
     [day] = rc.latest(tmp_path)
     assert [t["correct"] for c in day["conversations"] for t in c["turns"]] == [True, False]
+
+
+def test_runs_of_two_days_are_joined(tmp_path, monkeypatch):
+    # review of PR 20: a run split over two days (116 requests, 100 a day) is one result
+    from datetime import date, datetime
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C1", "C2"], True, datetime(2026, 12, 29, 10, 0, 0), date(2026, 12, 29))
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C3"], True, datetime(2026, 12, 30, 9, 0, 0), date(2026, 12, 30))
+    [run] = rc.latest(tmp_path)
+    assert [c["id"] for c in run["conversations"]] == ["C1", "C2", "C3"]
+    assert (run["date"], run["dates"], run["parts"]) == ("2026-12-30", ["2026-12-29", "2026-12-30"], 2)
+    assert "3/3" in rc.write_report(rc.latest(tmp_path), tmp_path).read_text(encoding="utf-8")
+
+
+def test_a_later_day_replaces_a_conversation_of_an_earlier_day(tmp_path, monkeypatch):
+    from datetime import date, datetime
+    _saved(tmp_path, monkeypatch, "SKU-012", ["C1"], True, datetime(2026, 12, 29, 23, 0, 0), date(2026, 12, 29))
+    _saved(tmp_path, monkeypatch, "SKU-017", ["C1"], True, datetime(2026, 12, 30, 1, 0, 0), date(2026, 12, 30))
+    [run] = rc.latest(tmp_path)
+    assert [t["correct"] for c in run["conversations"] for t in c["turns"]] == [True]
