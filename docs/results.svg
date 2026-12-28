@@ -1,40 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 498" width="480" height="498" font-family="Rubik, Arial, sans-serif" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 508" width="480" height="508" font-family="Rubik, Arial, sans-serif" role="img" aria-labelledby="t d">
 <title id="t">אחוז הצלחה לכל מודל עם רווח וילסון 95%</title>
-<desc id="d">Qwen 3.8 27B: 36/37 (97.3%), Wilson 86.2%–99.5%; GPT-OSS 120B: 35/37 (94.6%), Wilson 82.3%–98.5%; GPT-OSS 20B: 35/37 (94.6%), Wilson 82.3%–98.5%</desc>
-<rect width="480" height="498" fill="#FFFFFF"/>
-<text x="464.0" y="36.0" font-size="22" fill="#2E2A4A" font-weight="600" text-anchor="start" direction="rtl">אחוז הצלחה לכל מודל</text>
-<text x="464.0" y="66.0" font-size="16" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">c/R על 37 שאלות, וקו השגיאה הוא רווח וילסון 95%</text>
+<desc id="d">Qwen 3.8 27B: 36/37 (97%), Wilson 86%–99.5%; GPT-OSS 120B: 35/37 (95%), Wilson 82%–99%; GPT-OSS 20B: 35/37 (95%), Wilson 82%–99%</desc>
+<rect width="480" height="508" fill="#FFFFFF"/>
+<text x="464.0" y="36.0" font-size="24" fill="#2E2A4A" font-weight="600" text-anchor="start" direction="rtl">אחוז הצלחה לכל מודל</text>
+<text x="464.0" y="66.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">c/R על 37 שאלות, וקו השגיאה הוא רווח וילסון 95%</text>
 <line x1="28.0" y1="94" x2="28.0" y2="356" stroke="#ECEAF5" stroke-width="1"/>
-<text x="28.0" y="382.0" font-size="15" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">80%</text>
+<text x="28.0" y="382.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">80%</text>
 <line x1="93.5" y1="94" x2="93.5" y2="356" stroke="#ECEAF5" stroke-width="1"/>
-<text x="93.5" y="382.0" font-size="15" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">85%</text>
+<text x="93.5" y="382.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">85%</text>
 <line x1="159.0" y1="94" x2="159.0" y2="356" stroke="#ECEAF5" stroke-width="1"/>
-<text x="159.0" y="382.0" font-size="15" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">90%</text>
+<text x="159.0" y="382.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">90%</text>
 <line x1="224.5" y1="94" x2="224.5" y2="356" stroke="#ECEAF5" stroke-width="1"/>
-<text x="224.5" y="382.0" font-size="15" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">95%</text>
+<text x="224.5" y="382.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">95%</text>
 <line x1="290.0" y1="94" x2="290.0" y2="356" stroke="#ECEAF5" stroke-width="1"/>
-<text x="290.0" y="382.0" font-size="15" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">100%</text>
+<text x="290.0" y="382.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="middle" direction="ltr">100%</text>
 <line x1="28" y1="356" x2="290" y2="356" stroke="#6B6788" stroke-width="1"/>
 <line x1="108.9" y1="146.0" x2="283.7" y2="146.0" stroke="#534AB7" stroke-width="2" stroke-linecap="round"/>
 <line x1="108.9" y1="138.0" x2="108.9" y2="154.0" stroke="#534AB7" stroke-width="2" stroke-linecap="round"/>
 <line x1="283.7" y1="138.0" x2="283.7" y2="154.0" stroke="#534AB7" stroke-width="2" stroke-linecap="round"/>
 <circle cx="254.6" cy="146.0" r="7" fill="#534AB7" stroke="#FFFFFF" stroke-width="2"/>
-<text x="464.0" y="138.0" font-size="18" fill="#534AB7" font-weight="600" text-anchor="end" direction="ltr">Qwen 3.8 27B</text>
-<text x="464.0" y="162.0" font-size="16" fill="#2E2A4A" font-weight="600" text-anchor="end" direction="ltr">97%  ·  36/37</text>
-<text x="464.0" y="183.0" font-size="15" fill="#534AB7" font-weight="600" text-anchor="start" direction="rtl">המודל שנבחר</text>
+<text x="464.0" y="138.0" font-size="20" fill="#534AB7" font-weight="600" text-anchor="end" direction="ltr">Qwen 3.8 27B</text>
+<text x="464.0" y="162.0" font-size="18" fill="#2E2A4A" font-weight="600" text-anchor="end" direction="ltr">97%  ·  36/37</text>
+<text x="464.0" y="183.0" font-size="18" fill="#534AB7" font-weight="600" text-anchor="start" direction="rtl">המודל שנבחר</text>
 <line x1="58.1" y1="230.0" x2="270.4" y2="230.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <line x1="58.1" y1="222.0" x2="58.1" y2="238.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <line x1="270.4" y1="222.0" x2="270.4" y2="238.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <circle cx="219.2" cy="230.0" r="7" fill="#8E89AD" stroke="#FFFFFF" stroke-width="2"/>
-<text x="464.0" y="222.0" font-size="18" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">GPT-OSS 120B</text>
-<text x="464.0" y="246.0" font-size="16" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">95%  ·  35/37</text>
+<text x="464.0" y="222.0" font-size="20" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">GPT-OSS 120B</text>
+<text x="464.0" y="246.0" font-size="18" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">95%  ·  35/37</text>
 <line x1="58.1" y1="314.0" x2="270.4" y2="314.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <line x1="58.1" y1="306.0" x2="58.1" y2="322.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <line x1="270.4" y1="306.0" x2="270.4" y2="322.0" stroke="#8E89AD" stroke-width="2" stroke-linecap="round"/>
 <circle cx="219.2" cy="314.0" r="7" fill="#8E89AD" stroke="#FFFFFF" stroke-width="2"/>
-<text x="464.0" y="306.0" font-size="18" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">GPT-OSS 20B</text>
-<text x="464.0" y="330.0" font-size="16" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">95%  ·  35/37</text>
-<text x="464.0" y="418.0" font-size="16" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">כל הרווחים חופפים, ולכן על סמך 37 שאלות אי</text>
-<text x="464.0" y="442.0" font-size="16" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">אפשר לקבוע שמודל אחד טוב מהאחרים; הבחירה לפי</text>
-<text x="464.0" y="466.0" font-size="16" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">שאר הקריטריונים בטבלת הבחירה בדוח.</text>
+<text x="464.0" y="306.0" font-size="20" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">GPT-OSS 20B</text>
+<text x="464.0" y="330.0" font-size="18" fill="#2E2A4A" font-weight="400" text-anchor="end" direction="ltr">95%  ·  35/37</text>
+<text x="464.0" y="422.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">כל הרווחים חופפים, ולכן על סמך 37 שאלות</text>
+<text x="464.0" y="448.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">אי אפשר לקבוע שמודל אחד טוב מהאחרים; הבחירה</text>
+<text x="464.0" y="474.0" font-size="18" fill="#6B6788" font-weight="400" text-anchor="start" direction="rtl">לפי שאר הקריטריונים בטבלת הבחירה בדוח.</text>
 </svg>
