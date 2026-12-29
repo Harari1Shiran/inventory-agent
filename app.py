@@ -22,6 +22,7 @@ from tools.inventory import DEFAULT_DAYS, data_dir
 # Pastel palette (theme colors are in .streamlit/config.toml)
 LAVENDER, LAVENDER_LIGHT, LAVENDER_PALE, LAVENDER_DARK = "#7F77DD", "#AFA9EC", "#CECBF6", "#3C3489"
 PEACH, MINT, TEXT = "#F0997B", "#5DCAA5", "#2E2A4A"
+ORDERS_TABLE_WIDTH = 982  # px: the sum of the column widths in the order table, plus its border
 TONES = {  # background, text, label
     "lavender": ("#EEEDFE", "#3C3489", "#534AB7"),
     "peach": ("#FAECE7", "#712B13", "#993C1D"),
@@ -43,8 +44,13 @@ code, pre {{ direction: ltr; text-align: left; }}
 [data-testid="stChatMessageAvatarUser"] {{ background: #F4C0D1 !important; color: #72243E !important; }}
 [data-testid="stChatMessageAvatarAssistant"] {{ background: {LAVENDER_PALE} !important; color: {LAVENDER_DARK} !important; }}
 [data-testid="stSidebar"] {{ border-left: 1px solid {LAVENDER_PALE}; }}
+[data-testid="stSidebar"][data-collapsed="true"], [data-testid="stSidebar"][data-collapsed="true"] * {{ visibility: hidden !important; }}  /* on a phone the closed sidebar stayed on screen as a narrow strip */
+/* The order table keeps its full width, and its frame scrolls instead. An RTL frame opens at its right edge, so "בחירה" is always in view. */
+.st-key-orders_table {{ direction: rtl; overflow-x: auto; overflow-y: hidden; padding-top: 44px; margin-top: -44px; }}  /* 44px: room for the toolbar above the table */
+.st-key-orders_table > [data-testid="stElementContainer"] {{ min-width: {ORDERS_TABLE_WIDTH}px; }}
 [data-testid="stVerticalBlockBorderWrapper"], .st-key-frame {{ border-color: {LAVENDER_PALE} !important; border-radius: 18px !important; background: #FFFFFF; }}
 h1, h2, h3 {{ color: {LAVENDER_DARK}; font-weight: 500 !important; }}
+[data-testid="stHeading"], [data-testid="stHeading"] * {{ direction: rtl; text-align: right !important; }}
 .stButton button {{ border-radius: 999px; height: auto; min-height: 2.5rem; }}
 .stButton button p {{ white-space: normal; overflow: visible; text-overflow: clip; }}
 .banner {{ background: linear-gradient(120deg, #EEEDFE 0%, #F6EFFA 55%, #FBEAF0 100%); border-radius: 22px;
@@ -134,7 +140,7 @@ def demand_series(sku: str) -> pd.DataFrame:
     return s.rename_axis("date").reset_index()
 
 
-def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 6) -> list[str]:
+def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 5) -> list[str]:
     """Sample questions built from today's stock, so the buttons point at what needs attention now.
 
     The most urgent items come first (lowest stock compared to the reorder point), then items with
@@ -244,9 +250,10 @@ with tab_orders:
                 "למה": reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
             } for p in to_order])
             # The grid is drawn left to right, so the columns go in reverse to read right to left:
-            # "בחירה" on the right edge, "למה" on the left. Fixed widths keep the table inside the
-            # frame, so the right edge (where reading starts) is never scrolled out of view.
-            edited = st.data_editor(
+            # "בחירה" on the right edge, "למה" on the left. If the widths below change, update
+            # ORDERS_TABLE_WIDTH: it keeps the right edge (where reading starts) in view.
+            orders_frame = st.container(key="orders_table")  # scrolls sideways on a narrow screen (CSS above)
+            edited = orders_frame.data_editor(
                 table, hide_index=True, width="stretch", key=f"orders_{service_level}",
                 column_order=list(reversed(table.columns)),
                 disabled=[c for c in table.columns if c != "בחירה"],
@@ -325,14 +332,16 @@ with tab_orders:
         with g2:
             series = demand_series(sku)
             fig = go.Figure()
-            if series.empty:
+            if not series["qty"].any():  # no sales at all: the series is all zeros, not empty
                 fig.add_annotation(text="לפריט הזה אין ביקוש בנתונים", showarrow=False, font=dict(size=16))
+                fig.update_xaxes(visible=False)
+                fig.update_yaxes(visible=False)
             else:
                 fig.add_scatter(x=series["date"], y=series["qty"], mode="lines", name="ביקוש יומי",
                                 line=dict(color=LAVENDER, width=1.6), fill="tozeroy", fillcolor="rgba(206,203,246,0.35)")
                 end = series["date"].max()
                 fig.add_vrect(x0=end - timedelta(days=DEFAULT_DAYS - 1), x1=end, fillcolor=LAVENDER_PALE,
-                              opacity=0.25, line_width=0, annotation_text=f"{DEFAULT_DAYS} הימים שבחישוב")
+                              opacity=0.25, line_width=0, annotation_text=f"\u202b{DEFAULT_DAYS} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
                 if p["mean_daily"]:
                     fig.add_hline(y=p["mean_daily"], line_dash="dash", line_color=PEACH, line_width=2,
                                   annotation_text=f"ממוצע {p['mean_daily']:.1f} ביום", annotation_position="top left")
