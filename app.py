@@ -179,9 +179,23 @@ def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 5)
     return unique[:limit]
 
 
+def readable_reason(text) -> str:
+    """Shows a draft reason without "≤": in right-to-left text the browser mirrors it to "≥".
+    The agent writes reasons like the example in its prompt (rule 6), which the official evaluation
+    ran on, so the prompt stays as it is and only the display changes."""
+    if not isinstance(text, str):
+        return text
+    text = re.sub(r"מצב מלאי (\d+(?:\.\d+)?) ≤ נקודת הזמנה (\d+(?:\.\d+)?)",
+                  r"מצב המלאי = \1, נקודת הזמנה = \2", text)
+    # same wording as reason_text, so a draft reads the same in the chat and in the table
+    text = re.sub(r"זמן אספקה (\d+) ימים", r"אספקה תוך \1 ימים", text)
+    return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
+
+
 def reason_text(p: dict) -> str:
-    return (f"מצב מלאי {p['inventory_position']} ≤ נקודת הזמנה {p['reorder_point']}, "
-            f"זמן אספקה {p['lead_time_days']} ימים")
+    # words and "=", no "≤": in right-to-left text the browser mirrors it and it reads as "≥"
+    return (f"מצב המלאי = {p['inventory_position']}, נקודת הזמנה = {p['reorder_point']}, "
+            f"אספקה תוך {p['lead_time_days']} ימים")
 
 
 # ---------- sidebar ----------
@@ -310,9 +324,11 @@ with tab_orders:
         p = inventory_policy(sku=sku, service_level=service_level)
 
         m1, m2, m3, m4 = st.columns(4)
-        metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", "במחסן + בדרך")
+        stock_hint = (f"{p['on_hand']} במחסן + {p['on_order']} בדרך" if p["on_order"] > 0
+                      else f"{p['on_hand']} במחסן")
+        metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", stock_hint)
         metric_card(m2, "נקודת הזמנה", p["reorder_point"], "peach", "מתחתיה מזמינים")
-        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "כרית למקרה של עומס")
+        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "עתודה למקרה של עומס")
         metric_card(m4, "כמות להזמנה", p["order_qty"], "lavender",
                     "כדאי להזמין עכשיו" if p["should_order"] else "אין צורך כרגע")
         if p["warning"]:
@@ -321,13 +337,21 @@ with tab_orders:
         g1, g2 = st.columns(2)
         with g1:
             fig = go.Figure()
-            fig.add_bar(x=["מלאי"], y=[p["on_hand"]], name="במחסן", marker_color=LAVENDER_LIGHT, width=0.45)
-            fig.add_bar(x=["מלאי"], y=[p["on_order"]], name="בדרך", marker_color=LAVENDER_PALE, width=0.45)
+            # the total is what is compared with the reorder point: without it, in-stock and on-order
+            # can each sit below the line while together they are above it (review on PR #32)
+            fig.add_bar(x=["במחסן", "בדרך", "סה\"כ"], y=[p["on_hand"], p["on_order"], p["inventory_position"]],
+                        marker_color=[LAVENDER_LIGHT, LAVENDER_PALE, LAVENDER], width=0.5,
+                        text=[p["on_hand"], p["on_order"], p["inventory_position"]],
+                        textposition="outside", cliponaxis=False,
+                        textfont=dict(size=15, color=LAVENDER_DARK), showlegend=False)
+            # a light background keeps the labels readable where they cross the dark "סה"כ" bar (review on PR #32)
+            # a new dict for each line: plotly writes the label's position into the dict it gets
             fig.add_hline(y=p["reorder_point"], line_dash="dash", line_color=PEACH, line_width=2,
-                          annotation_text=f"נקודת הזמנה {p['reorder_point']}")
+                          annotation_text=f"נקודת הזמנה {p['reorder_point']}",
+                          annotation=dict(bgcolor="rgba(255,255,255,0.85)", borderpad=2))
             fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color=MINT, line_width=2,
-                          annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right")
-            fig.update_layout(barmode="stack")
+                          annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right",
+                          annotation=dict(bgcolor="rgba(255,255,255,0.85)", borderpad=2))
             st.plotly_chart(style_chart(fig, "מלאי מול נקודת ההזמנה"), width="stretch")
         with g2:
             series = demand_series(sku)
@@ -340,18 +364,28 @@ with tab_orders:
                 fig.add_scatter(x=series["date"], y=series["qty"], mode="lines", name="ביקוש יומי",
                                 line=dict(color=LAVENDER, width=1.6), fill="tozeroy", fillcolor="rgba(206,203,246,0.35)")
                 end = series["date"].max()
-                fig.add_vrect(x0=end - timedelta(days=DEFAULT_DAYS - 1), x1=end, fillcolor=LAVENDER_PALE,
-                              opacity=0.25, line_width=0, annotation_text=f"\u202b{DEFAULT_DAYS} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
+                # a short history (SKU-039) starts at the first sale: the mean is computed from those days only
+                start = max(end - timedelta(days=DEFAULT_DAYS - 1), series["date"].min())
+                n_days = (end - start).days + 1
+                fig.add_vrect(x0=start, x1=end, fillcolor=LAVENDER_PALE,
+                              opacity=0.25, line_width=0, annotation_text=f"\u202b{n_days} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
                 if p["mean_daily"]:
-                    fig.add_hline(y=p["mean_daily"], line_dash="dash", line_color=PEACH, line_width=2,
-                                  annotation_text=f"ממוצע {p['mean_daily']:.1f} ביום", annotation_position="top left")
+                    # only across the shaded days: the mean is computed from them, not from the whole chart
+                    fig.add_shape(type="line", x0=start, x1=end, y0=p["mean_daily"], y1=p["mean_daily"],
+                                  line=dict(color=PEACH, width=2, dash="dash"))
+                    fig.add_annotation(x=start, y=p["mean_daily"], text=f"ממוצע {p['mean_daily']:.1f} ביום",
+                                       showarrow=False, xanchor="left", yanchor="bottom", font=dict(color=TEXT),
+                                       bgcolor="rgba(255,255,255,0.85)", borderpad=2)
             fig.update_layout(showlegend=False)
             st.plotly_chart(style_chart(fig, "ביקוש יומי לאורך זמן"), width="stretch")
 
     drafts_path = data_dir() / "purchase_requests.csv"
     if drafts_path.exists():
         with st.expander("טיוטות ההזמנה שהכנת"):
-            st.dataframe(pd.read_csv(drafts_path), hide_index=True, width="stretch")
+            drafts = pd.read_csv(drafts_path)
+            if "reason" in drafts:
+                drafts["reason"] = drafts["reason"].map(readable_reason)
+            st.dataframe(drafts, hide_index=True, width="stretch")
 
 
 # ---------- tab 2: chat ----------
@@ -402,7 +436,10 @@ with tab_chat:
     if pending:
         with st.container(border=True):
             st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק לאחר לחיצה על אישור.")
-            st.dataframe(pd.DataFrame(pending["calls"]).rename(
+            calls = pd.DataFrame(pending["calls"])
+            if "reason" in calls:
+                calls["reason"] = calls["reason"].map(readable_reason)
+            st.dataframe(calls.rename(
                 columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
             a, b, _ = st.columns([1, 1, 4])
             if a.button("✓ אשר", key="approve_chat", type="primary", width="stretch"):
