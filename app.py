@@ -310,9 +310,11 @@ with tab_orders:
         p = inventory_policy(sku=sku, service_level=service_level)
 
         m1, m2, m3, m4 = st.columns(4)
-        metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", "במחסן + בדרך")
+        stock_hint = (f"{p['on_hand']} במחסן + {p['on_order']} בדרך" if p["on_order"] > 0
+                      else f"{p['on_hand']} במחסן")
+        metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", stock_hint)
         metric_card(m2, "נקודת הזמנה", p["reorder_point"], "peach", "מתחתיה מזמינים")
-        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "כרית למקרה של עומס")
+        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "עתודה למקרה של עומס")
         metric_card(m4, "כמות להזמנה", p["order_qty"], "lavender",
                     "כדאי להזמין עכשיו" if p["should_order"] else "אין צורך כרגע")
         if p["warning"]:
@@ -321,13 +323,14 @@ with tab_orders:
         g1, g2 = st.columns(2)
         with g1:
             fig = go.Figure()
-            fig.add_bar(x=["מלאי"], y=[p["on_hand"]], name="במחסן", marker_color=LAVENDER_LIGHT, width=0.45)
-            fig.add_bar(x=["מלאי"], y=[p["on_order"]], name="בדרך", marker_color=LAVENDER_PALE, width=0.45)
+            fig.add_bar(x=["במחסן", "בדרך"], y=[p["on_hand"], p["on_order"]],
+                        marker_color=[LAVENDER_LIGHT, LAVENDER_PALE], width=0.5,
+                        text=[p["on_hand"], p["on_order"]], textposition="outside", cliponaxis=False,
+                        textfont=dict(size=15, color=LAVENDER_DARK), showlegend=False)
             fig.add_hline(y=p["reorder_point"], line_dash="dash", line_color=PEACH, line_width=2,
                           annotation_text=f"נקודת הזמנה {p['reorder_point']}")
             fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color=MINT, line_width=2,
                           annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right")
-            fig.update_layout(barmode="stack")
             st.plotly_chart(style_chart(fig, "מלאי מול נקודת ההזמנה"), width="stretch")
         with g2:
             series = demand_series(sku)
@@ -340,11 +343,16 @@ with tab_orders:
                 fig.add_scatter(x=series["date"], y=series["qty"], mode="lines", name="ביקוש יומי",
                                 line=dict(color=LAVENDER, width=1.6), fill="tozeroy", fillcolor="rgba(206,203,246,0.35)")
                 end = series["date"].max()
-                fig.add_vrect(x0=end - timedelta(days=DEFAULT_DAYS - 1), x1=end, fillcolor=LAVENDER_PALE,
+                start = end - timedelta(days=DEFAULT_DAYS - 1)
+                fig.add_vrect(x0=start, x1=end, fillcolor=LAVENDER_PALE,
                               opacity=0.25, line_width=0, annotation_text=f"\u202b{DEFAULT_DAYS} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
                 if p["mean_daily"]:
-                    fig.add_hline(y=p["mean_daily"], line_dash="dash", line_color=PEACH, line_width=2,
-                                  annotation_text=f"ממוצע {p['mean_daily']:.1f} ביום", annotation_position="top left")
+                    # only across the shaded days: the mean is computed from them, not from the whole chart
+                    fig.add_shape(type="line", x0=start, x1=end, y0=p["mean_daily"], y1=p["mean_daily"],
+                                  line=dict(color=PEACH, width=2, dash="dash"))
+                    fig.add_annotation(x=start, y=p["mean_daily"], text=f"ממוצע {p['mean_daily']:.1f} ביום",
+                                       showarrow=False, xanchor="left", yanchor="bottom", font=dict(color=TEXT),
+                                       bgcolor="rgba(255,255,255,0.85)", borderpad=2)
             fig.update_layout(showlegend=False)
             st.plotly_chart(style_chart(fig, "ביקוש יומי לאורך זמן"), width="stretch")
 
