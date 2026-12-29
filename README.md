@@ -56,7 +56,7 @@ python -m evaluation.run_eval --report            # בונה מחדש את evalu
 התשובה הנכונה לכל שאלה מחושבת **מהכלים** ולא ממודל, כך שהציון לא תלוי בשום מודל. כל הרצה נשמרת ב-`evaluation/results/<model>_<date>.json`.
 
 ### הערכת שיחות ארוכות
-בודקת אם הסוכן זוכר מה נאמר קודם בשיחה: 8 שיחות, 51 תורות.
+בודקת אם הסוכן זוכר מה נאמר קודם בשיחה: 8 שיחות, 51 תורות, ו-47 מהן נבדקות בקוד.
 ```bash
 python -m evaluation.run_conversations --check                     # בודק את השיחות, בלי בקשות למודל
 python -m evaluation.run_conversations --models qwen --ids C1 C2   # חלק מהשיחות, על מודל אחד
