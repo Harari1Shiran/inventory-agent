@@ -187,7 +187,9 @@ def readable_reason(text) -> str:
         return text
     text = re.sub(r"מצב מלאי (\d+(?:\.\d+)?) ≤ נקודת הזמנה (\d+(?:\.\d+)?)",
                   r"מצב המלאי = \1, נקודת הזמנה = \2", text)
-    return text.replace("≤", "קטן או שווה ל-")
+    # same wording as reason_text, so a draft reads the same in the chat and in the table
+    text = re.sub(r"זמן אספקה (\d+) ימים", r"אספקה תוך \1 ימים", text)
+    return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
 
 
 def reason_text(p: dict) -> str:
