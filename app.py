@@ -342,10 +342,14 @@ with tab_orders:
                         text=[p["on_hand"], p["on_order"], p["inventory_position"]],
                         textposition="outside", cliponaxis=False,
                         textfont=dict(size=15, color=LAVENDER_DARK), showlegend=False)
+            # a light background keeps the labels readable where they cross the dark "סה"כ" bar (review on PR #32)
+            # a new dict for each line: plotly writes the label's position into the dict it gets
             fig.add_hline(y=p["reorder_point"], line_dash="dash", line_color=PEACH, line_width=2,
-                          annotation_text=f"נקודת הזמנה {p['reorder_point']}")
+                          annotation_text=f"נקודת הזמנה {p['reorder_point']}",
+                          annotation=dict(bgcolor="rgba(255,255,255,0.85)", borderpad=2))
             fig.add_hline(y=p["safety_stock"], line_dash="dot", line_color=MINT, line_width=2,
-                          annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right")
+                          annotation_text=f"מלאי ביטחון {p['safety_stock']}", annotation_position="bottom right",
+                          annotation=dict(bgcolor="rgba(255,255,255,0.85)", borderpad=2))
             st.plotly_chart(style_chart(fig, "מלאי מול נקודת ההזמנה"), width="stretch")
         with g2:
             series = demand_series(sku)
