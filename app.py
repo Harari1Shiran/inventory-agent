@@ -48,6 +48,12 @@ code, pre {{ direction: ltr; text-align: left; }}
 /* The order table keeps its full width, and its frame scrolls instead. An RTL frame opens at its right edge, so "בחירה" is always in view. */
 .st-key-orders_table {{ direction: rtl; overflow-x: auto; overflow-y: hidden; padding-top: 44px; margin-top: -44px; }}  /* 44px: room for the toolbar above the table */
 .st-key-orders_table > [data-testid="stElementContainer"] {{ min-width: {ORDERS_TABLE_WIDTH}px; }}
+/* The small tables work the same way (rtl_table below). */
+[class*="st-key-rtl_"] {{ direction: rtl; overflow-x: auto; overflow-y: hidden; }}
+[class*="st-key-rtl_"] > [data-testid="stElementContainer"] {{ min-width: 560px; }}
+[data-testid="stChatMessage"] li, [data-testid="stChatMessage"] p {{ direction: rtl; text-align: right; unicode-bidi: isolate; }}  /* a line that starts with "SKU-008" jumped to the left */
+[data-testid="stChatMessage"] table {{ display: block; max-width: 100%; overflow-x: auto; }}  /* on a phone the last columns were cut off */
+[data-testid="stChatMessage"] table :is(th, td) {{ white-space: nowrap; }}
 [data-testid="stVerticalBlockBorderWrapper"], .st-key-frame {{ border-color: {LAVENDER_PALE} !important; border-radius: 18px !important; background: #FFFFFF; }}
 h1, h2, h3 {{ color: {LAVENDER_DARK}; font-weight: 500 !important; }}
 [data-testid="stHeading"], [data-testid="stHeading"] * {{ direction: rtl; text-align: right !important; }}
@@ -118,6 +124,8 @@ if "chat" not in st.session_state:
     reset_chat()
 if "table_pending" not in st.session_state:
     st.session_state.table_pending = None  # drafts waiting for "אשר" (from the order table)
+    st.session_state.table_results = []    # what the last "אשר" in the order table returned
+    st.session_state.table_round = 0       # goes up after "אשר", which clears the checkboxes
 
 
 # ---------- data for the charts (display only; every number in the table comes from the tools) ----------
@@ -198,6 +206,31 @@ def reason_text(p: dict) -> str:
             f"אספקה תוך {p['lead_time_days']} ימים")
 
 
+def rtl_table(df: pd.DataFrame, key: str):
+    """A small read-only table whose first column is on the right.
+    The grid is drawn left to right, so the columns go in reverse, as in the order table."""
+    with st.container(key=f"rtl_{key}"):
+        st.dataframe(df, hide_index=True, width="stretch", column_order=list(reversed(df.columns)))
+
+
+def drafts_table(rows: pd.DataFrame, key: str):
+    """Draft requests with Hebrew headers, always in the same order (the model may send the fields in any order)."""
+    df = rows.copy()
+    if "reason" in df:
+        df["reason"] = df["reason"].map(readable_reason)
+    if "created_at" in df:
+        df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce").dt.strftime("%d.%m.%Y")
+    if "status" in df:
+        df["status"] = df["status"].replace({"draft": "טיוטה"})
+    names = {"request_id": "מס' טיוטה", "created_at": "תאריך", "sku": "מק\"ט", "qty": "כמות",
+             "reason": "נימוק", "status": "מצב"}
+    rtl_table(df[[c for c in names if c in df]].rename(columns=names), key)
+
+
+def requests_text(n: int) -> str:
+    return "בקשה אחת למודל" if n == 1 else f"{n} בקשות למודל"
+
+
 # ---------- sidebar ----------
 
 with st.sidebar:
@@ -268,7 +301,7 @@ with tab_orders:
             # ORDERS_TABLE_WIDTH: it keeps the right edge (where reading starts) in view.
             orders_frame = st.container(key="orders_table")  # scrolls sideways on a narrow screen (CSS above)
             edited = orders_frame.data_editor(
-                table, hide_index=True, width="stretch", key=f"orders_{service_level}",
+                table, hide_index=True, width="stretch", key=f"orders_{service_level}_{st.session_state.table_round}",
                 column_order=list(reversed(table.columns)),
                 disabled=[c for c in table.columns if c != "בחירה"],
                 column_config={
@@ -285,6 +318,7 @@ with tab_orders:
             chosen = edited[edited["בחירה"]]
             if st.button(f"הכנת טיוטות הזמנה ({len(chosen)})", disabled=chosen.empty):
                 by_sku = {p["sku"]: p for p in to_order}
+                st.session_state.table_results = []
                 st.session_state.table_pending = {"tool": "draft_purchase_request", "calls": [
                     {"sku": s, "qty": by_sku[s]["order_qty"],
                      "reason": f"{reason_text(by_sku[s])}, רמת שירות {level_label}"}
@@ -293,26 +327,29 @@ with tab_orders:
         pending = st.session_state.table_pending
         if pending:
             st.markdown("**רגע לפני שנכתבות הטיוטות:** הן נשמרות בקובץ מקומי בלבד, ולא נשלחות לספק.")
-            st.dataframe(pd.DataFrame(pending["calls"]).rename(
-                columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
+            drafts_table(pd.DataFrame(pending["calls"]), "table_pending")
             a, b, _ = st.columns([1, 1, 4])
             if a.button("✓ אשר", key="approve_table", type="primary", width="stretch"):
-                results = execute_pending(pending)
+                # rerun, so "אשר" and "ביטול" don't stay on screen after the drafts were already saved
+                st.session_state.table_results = execute_pending(pending)
                 st.session_state.table_pending = None
-                ok = [r["request_id"] for r in results if r.get("ok")]
-                if ok:
-                    st.success("הטיוטות מוכנות: " + ", ".join(ok))
-                for r in results:
-                    if "error" in r:
-                        st.error(r["error"])
+                st.session_state.table_round += 1
+                st.rerun()
             if b.button("ביטול", key="cancel_table", width="stretch"):
                 st.session_state.table_pending = None
                 st.rerun()
 
+        saved = [r["request_id"] for r in st.session_state.table_results if r.get("ok")]
+        if saved:
+            st.success("הטיוטות נשמרו: " + ", ".join(saved))
+        for r in st.session_state.table_results:
+            if "error" in r:
+                st.error(r["error"])
+
         if policy["flagged"]:
             with st.expander(f"⚠️ פריטים ששווה לבדוק ({len(policy['flagged'])})"):
-                st.dataframe(pd.DataFrame(policy["flagged"]).rename(
-                    columns={"sku": "מק\"ט", "name": "שם", "warning": "למה"}), hide_index=True, width="stretch")
+                rtl_table(pd.DataFrame(policy["flagged"]).rename(
+                    columns={"sku": "מק\"ט", "name": "שם", "warning": "למה"}), "flagged")
 
     st.write("")
     with st.container(border=True):
@@ -381,17 +418,15 @@ with tab_orders:
 
     drafts_path = data_dir() / "purchase_requests.csv"
     if drafts_path.exists():
-        with st.expander("טיוטות ההזמנה שהכנת"):
-            drafts = pd.read_csv(drafts_path)
-            if "reason" in drafts:
-                drafts["reason"] = drafts["reason"].map(readable_reason)
-            st.dataframe(drafts, hide_index=True, width="stretch")
+        # not "שהכנת": in the live app all visitors share this file
+        with st.expander("טיוטות הזמנה שנשמרו"):
+            drafts_table(pd.read_csv(drafts_path), "saved_drafts")
 
 
 # ---------- tab 2: chat ----------
 
-def show_steps(steps: list[dict]):
-    for s in steps:
+def show_steps(steps: list[dict], key: str):
+    for i, s in enumerate(steps):
         with st.expander(f"הסוכן השתמש ב: {TOOL_LABELS.get(s['tool'], s['tool'])}"):
             st.markdown("**מה הסוכן ביקש**")
             st.json(s["arguments"] or {}, expanded=True)
@@ -399,11 +434,11 @@ def show_steps(steps: list[dict]):
             result = s["result"]
             rows = result.get("items_to_order") if isinstance(result, dict) else None
             if rows:
-                st.dataframe(pd.DataFrame(rows)[["sku", "name", "inventory_position", "reorder_point",
+                rtl_table(pd.DataFrame(rows)[["sku", "name", "inventory_position", "reorder_point",
                                                  "order_qty", "lead_time_days"]].rename(columns={
                     "sku": "מק\"ט", "name": "שם", "inventory_position": "מצב מלאי",
                     "reorder_point": "נקודת הזמנה", "order_qty": "כמות להזמנה", "lead_time_days": "זמן אספקה"}),
-                    hide_index=True, width="stretch")
+                    f"step_{key}_{i}")
             st.json(result, expanded=False)
 
 
@@ -414,21 +449,22 @@ def ask(question: str):
                       service_level=service_level)
     st.session_state.requests += r["requests"]
     st.session_state.history = r["history"]
-    st.session_state.pending = r["pending_action"]
+    # a question asked before "אשר" does not drop the draft: it waits until "אשר", "ביטול" or a new draft
+    st.session_state.pending = r["pending_action"] or st.session_state.pending
     st.session_state.chat.append({"role": "assistant", "content": r["answer"], "steps": r["steps"],
                                   "error": r["error"], "requests": r["requests"]})
 
 
 with tab_chat:
-    for msg in st.session_state.chat:
+    for n, msg in enumerate(st.session_state.chat):
         with st.chat_message(msg["role"]):
             if msg["role"] == "assistant":
-                show_steps(msg["steps"])
+                show_steps(msg["steps"], str(n))
                 if msg.get("error"):
                     st.error(msg["content"])
                 else:
                     st.markdown(msg["content"])
-                st.caption(f"{msg.get('requests', 0)} בקשות למודל")
+                st.caption(requests_text(msg.get("requests", 0)))
             else:
                 st.markdown(msg["content"])
 
@@ -436,11 +472,7 @@ with tab_chat:
     if pending:
         with st.container(border=True):
             st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק לאחר לחיצה על אישור.")
-            calls = pd.DataFrame(pending["calls"])
-            if "reason" in calls:
-                calls["reason"] = calls["reason"].map(readable_reason)
-            st.dataframe(calls.rename(
-                columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
+            drafts_table(pd.DataFrame(pending["calls"]), "chat_pending")
             a, b, _ = st.columns([1, 1, 4])
             if a.button("✓ אשר", key="approve_chat", type="primary", width="stretch"):
                 results = execute_pending(pending)
@@ -478,4 +510,4 @@ with tab_chat:
         ask(question)
         st.rerun()
 
-requests_box.caption(f"בשיחה הזו נשלחו {st.session_state.requests} בקשות למודל")
+requests_box.caption(f"בשיחה הזו: {requests_text(st.session_state.requests)}")
