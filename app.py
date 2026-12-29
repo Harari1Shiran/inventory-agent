@@ -180,8 +180,9 @@ def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 5)
 
 
 def reason_text(p: dict) -> str:
-    return (f"מצב מלאי {p['inventory_position']} ≤ נקודת הזמנה {p['reorder_point']}, "
-            f"זמן אספקה {p['lead_time_days']} ימים")
+    # words and "=", no "≤": in right-to-left text the browser mirrors it and it reads as "≥"
+    return (f"מצב המלאי = {p['inventory_position']}, נקודת הזמנה = {p['reorder_point']}, "
+            f"אספקה תוך {p['lead_time_days']} ימים")
 
 
 # ---------- sidebar ----------
