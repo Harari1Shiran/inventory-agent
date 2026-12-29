@@ -62,7 +62,7 @@ python -m evaluation.run_conversations --check                     # בודק א
 python -m evaluation.run_conversations --models qwen --ids C1 C2   # חלק מהשיחות, על מודל אחד
 python -m evaluation.run_conversations --report                    # מאחד את כל ההרצות ל-CONVERSATIONS.md
 ```
-הרצה מלאה יכולה לעבור את המכסה החינמית של Groq (100 בקשות ביום לכל מודל). לכן מחלקים אותה עם `--ids`, גם על פני יומיים. התוצאות נשמרות ב-`evaluation/results/conversations/`.
+הרצה מלאה יכולה לעבור את המכסה החינמית של Groq (100 בקשות ביום לכל מודל). לכן מחלקים אותה עם `--ids`, גם על פני יומיים. התוצאות נשמרות ב-`evaluation/results/conversations/`. ההרצות מ-29.12 נעשו לפני שהבדיקה ב-`agent/grounding.py` התחילה לבדוק גם לאיזה פריט שייך כל מספר.
 
 בנוסף עשינו בדיקה ידנית של 20 שאלות בשיחות ארוכות. השאלות והממצאים נמצאים ב-[`evaluation/LONG_CONVERSATIONS.md`](evaluation/LONG_CONVERSATIONS.md).
 
@@ -84,7 +84,7 @@ python -m evaluation.run_conversations --report                    # מאחד א
 | `tools/` | ארבעת הכלים: `get_stock`, `get_demand_stats`, `inventory_policy`, `draft_purchase_request` |
 | `agent/config.py` | ספקים, מודלים ומפתחות. כדי להחליף מודל משנים רק את הקובץ הזה |
 | `agent/agent.py` | לולאת הסוכן, ה-system prompt וטיפול בשגיאות |
-| `agent/grounding.py` | בדיקה בקוד שכל מספר בתשובה מגיע מכלי |
+| `agent/grounding.py` | בדיקה בקוד שכל מספר בתשובה מגיע מכלי, ושמספר מתשובה קודמת שייך לפריט הנכון |
 | `app.py` | אפליקציית Streamlit |
 | `evaluation/` | 37 שאלות ו-8 שיחות ארוכות, `is_correct`, רווח וילסון, הרצה ותוצאות |
 | `tests/` | בדיקות לכלים, לסוכן ולהערכה |
