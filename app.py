@@ -179,6 +179,17 @@ def suggested_questions(policy: dict, chat: list[dict], pending, limit: int = 5)
     return unique[:limit]
 
 
+def readable_reason(text) -> str:
+    """Shows a draft reason without "≤": in right-to-left text the browser mirrors it to "≥".
+    The agent writes reasons like the example in its prompt (rule 6), which the official evaluation
+    ran on, so the prompt stays as it is and only the display changes."""
+    if not isinstance(text, str):
+        return text
+    text = re.sub(r"מצב מלאי (\d+(?:\.\d+)?) ≤ נקודת הזמנה (\d+(?:\.\d+)?)",
+                  r"מצב המלאי = \1, נקודת הזמנה = \2", text)
+    return text.replace("≤", "קטן או שווה ל-")
+
+
 def reason_text(p: dict) -> str:
     # words and "=", no "≤": in right-to-left text the browser mirrors it and it reads as "≥"
     return (f"מצב המלאי = {p['inventory_position']}, נקודת הזמנה = {p['reorder_point']}, "
@@ -324,9 +335,12 @@ with tab_orders:
         g1, g2 = st.columns(2)
         with g1:
             fig = go.Figure()
-            fig.add_bar(x=["במחסן", "בדרך"], y=[p["on_hand"], p["on_order"]],
-                        marker_color=[LAVENDER_LIGHT, LAVENDER_PALE], width=0.5,
-                        text=[p["on_hand"], p["on_order"]], textposition="outside", cliponaxis=False,
+            # the total is what is compared with the reorder point: without it, in-stock and on-order
+            # can each sit below the line while together they are above it (review on PR #32)
+            fig.add_bar(x=["במחסן", "בדרך", "סה\"כ"], y=[p["on_hand"], p["on_order"], p["inventory_position"]],
+                        marker_color=[LAVENDER_LIGHT, LAVENDER_PALE, LAVENDER], width=0.5,
+                        text=[p["on_hand"], p["on_order"], p["inventory_position"]],
+                        textposition="outside", cliponaxis=False,
                         textfont=dict(size=15, color=LAVENDER_DARK), showlegend=False)
             fig.add_hline(y=p["reorder_point"], line_dash="dash", line_color=PEACH, line_width=2,
                           annotation_text=f"נקודת הזמנה {p['reorder_point']}")
@@ -344,9 +358,11 @@ with tab_orders:
                 fig.add_scatter(x=series["date"], y=series["qty"], mode="lines", name="ביקוש יומי",
                                 line=dict(color=LAVENDER, width=1.6), fill="tozeroy", fillcolor="rgba(206,203,246,0.35)")
                 end = series["date"].max()
-                start = end - timedelta(days=DEFAULT_DAYS - 1)
+                # a short history (SKU-039) starts at the first sale: the mean is computed from those days only
+                start = max(end - timedelta(days=DEFAULT_DAYS - 1), series["date"].min())
+                n_days = (end - start).days + 1
                 fig.add_vrect(x0=start, x1=end, fillcolor=LAVENDER_PALE,
-                              opacity=0.25, line_width=0, annotation_text=f"\u202b{DEFAULT_DAYS} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
+                              opacity=0.25, line_width=0, annotation_text=f"\u202b{n_days} הימים שבחישוב\u202c")  # RTL marks: the text starts with a number
                 if p["mean_daily"]:
                     # only across the shaded days: the mean is computed from them, not from the whole chart
                     fig.add_shape(type="line", x0=start, x1=end, y0=p["mean_daily"], y1=p["mean_daily"],
@@ -360,7 +376,10 @@ with tab_orders:
     drafts_path = data_dir() / "purchase_requests.csv"
     if drafts_path.exists():
         with st.expander("טיוטות ההזמנה שהכנת"):
-            st.dataframe(pd.read_csv(drafts_path), hide_index=True, width="stretch")
+            drafts = pd.read_csv(drafts_path)
+            if "reason" in drafts:
+                drafts["reason"] = drafts["reason"].map(readable_reason)
+            st.dataframe(drafts, hide_index=True, width="stretch")
 
 
 # ---------- tab 2: chat ----------
@@ -411,7 +430,10 @@ with tab_chat:
     if pending:
         with st.container(border=True):
             st.markdown("**הסוכן הכין טיוטת הזמנה.** היא תישמר בקובץ מקומי רק לאחר לחיצה על אישור.")
-            st.dataframe(pd.DataFrame(pending["calls"]).rename(
+            calls = pd.DataFrame(pending["calls"])
+            if "reason" in calls:
+                calls["reason"] = calls["reason"].map(readable_reason)
+            st.dataframe(calls.rename(
                 columns={"sku": "מק\"ט", "qty": "כמות", "reason": "נימוק"}), hide_index=True, width="stretch")
             a, b, _ = st.columns([1, 1, 4])
             if a.button("✓ אשר", key="approve_chat", type="primary", width="stretch"):
