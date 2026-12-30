@@ -209,7 +209,7 @@ def readable_answer(text: str) -> str:
         part = re.sub(r"\s*≤\s*", " קטן או שווה ל-", part)
         return re.sub(r"\s*≥\s*", " גדול או שווה ל-", part)
     out, last = [], 0
-    for m in re.finditer(r"(\d[\d,.]*)\s*([≤≥])\s*(\d[\d,.]*)", text):
+    for m in re.finditer(r"(\d+(?:[.,]\d+)*)\s*([≤≥])\s*(\d+(?:[.,]\d+)*)", text):
         out += [words(text[last:m.start()]), f"\u2066{m[1]} {m[2]} {m[3]}\u2069"]
         last = m.end()
     return "".join(out) + words(text[last:])
