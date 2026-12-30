@@ -200,17 +200,18 @@ def readable_reason(text) -> str:
     return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
 
 
-def drafts_by_sku() -> dict[str, list[str]]:
-    """The saved drafts of each item, e.g. {"SKU-008": ["PR-0008"]}. A draft is not sent to the supplier,
-    so it does not count as "בדרך" and the item stays in the list (the tools, the evaluation and the
-    report all work that way). The table only says that a draft exists, so no one makes a second one."""
+def drafts_by_sku() -> dict[str, list[dict]]:
+    """The saved drafts of each item, e.g. {"SKU-008": [{"request_id": "PR-0008", "qty": "154"}]}.
+    A draft is not sent to the supplier, so it does not count as "בדרך" and the tools still say to
+    order the item (the evaluation and the report work that way). The order table shows these items
+    apart, under it, so no one makes a second draft."""
     path = data_dir() / "purchase_requests.csv"
     if not path.exists():
         return {}
-    out: dict[str, list[str]] = {}
-    for r in pd.read_csv(path, dtype=str).itertuples():
-        if getattr(r, "status", "draft") == "draft":
-            out.setdefault(r.sku, []).append(r.request_id)
+    out: dict[str, list[dict]] = {}
+    for r in pd.read_csv(path, dtype=str).to_dict("records"):
+        if r.get("status", "draft") == "draft":
+            out.setdefault(r["sku"], []).append(r)
     return out
 
 
@@ -310,12 +311,15 @@ with tab_orders:
 
     with st.container(border=True):
         st.subheader("מה כדאי להזמין היום")
+        drafts = drafts_by_sku()
+        open_items = [p for p in to_order if p["sku"] not in drafts]
         if not to_order:
             st.success("אין היום פריטים שצריך להזמין. בכל הפריטים המלאי מעל נקודת ההזמנה.")
+        elif not open_items:
+            st.info("לכל הפריטים שצריך להזמין היום כבר יש טיוטה. הם מופיעים למטה.")
         else:
             st.caption("מסמנים את הפריטים שרוצים להזמין ולוחצים על \"הכנת טיוטות הזמנה\". "
-                       "שום דבר לא נכתב לפני אישור. טיוטה לא נשלחת לספק, ולכן הפריט נשאר ברשימה.")
-            drafts = drafts_by_sku()
+                       "שום דבר לא נכתב לפני אישור.")
             table = pd.DataFrame([{
                 "בחירה": False,
                 "מק\"ט": p["sku"],
@@ -324,11 +328,8 @@ with tab_orders:
                 "בדרך": p["on_order"],
                 "נקודת הזמנה": p["reorder_point"],
                 "כמות מומלצת": p["order_qty"],
-                # first, so it shows at the right edge even when the reason is cut. It starts with a Hebrew
-                # word: a leading emoji made the browser lay the cell out left to right (the note went left)
-                "למה": (f"כבר יש טיוטה ({', '.join(drafts[p['sku']])}) 📝 · " if p["sku"] in drafts else "")
-                       + reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
-            } for p in to_order])
+                "למה": reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
+            } for p in open_items])
             # The grid is drawn left to right, so the columns go in reverse to read right to left:
             # "בחירה" on the right edge, "למה" on the left. If the widths below change, update
             # ORDERS_TABLE_WIDTH: it keeps the right edge (where reading starts) in view.
@@ -378,6 +379,20 @@ with tab_orders:
         for r in st.session_state.table_results:
             if "error" in r:
                 st.error(r["error"])
+
+        drafted = [p for p in to_order if p["sku"] in drafts]
+        if drafted:
+            st.markdown(f"**כבר יש טיוטה, עוד לא נשלחה לספק ({len(drafted)})**")
+            st.caption("עד שההזמנה יוצאת לספק המלאי לא משתנה, ולכן הפריטים האלה עדיין מתחת לנקודת ההזמנה. "
+                       "פירוט מלא ב\"טיוטות הזמנה שנשמרו\" למטה.")
+            rtl_table(pd.DataFrame([{
+                "מק\"ט": p["sku"],
+                "שם": p["name"],
+                "טיוטה": ", ".join(d["request_id"] for d in drafts[p["sku"]]),
+                "כמות בטיוטה": ", ".join(str(d["qty"]) for d in drafts[p["sku"]]),
+                "מלאי במחסן": p["on_hand"],
+                "נקודת הזמנה": p["reorder_point"],
+            } for p in drafted]), "drafted_items")
 
         if policy["flagged"]:
             with st.expander(f"⚠️ פריטים ששווה לבדוק ({len(policy['flagged'])})"):
