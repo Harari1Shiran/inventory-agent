@@ -19,6 +19,12 @@ Three exceptions (checked on the answers of the 24.12 run):
 - A number written right after "לא" is rejected, not claimed: "335, לא 5" is the right answer
   to that message, so the 5 there is not checked.
 Known limit: the same claim written without such a marker, after a tool ran, still passes.
+
+A number also has to belong to the right item (live demo, 29.12): after an answer about SKU-008,
+"ומה לגבי SKU-017?" got all of SKU-008's numbers without a tool, and they passed because an earlier
+answer had them. So when no tool ran and the question or the answer names an item, an earlier
+answer counts only if it is about that item (from a table of many items, only that item's row).
+Not caught: a question and an answer that name no SKU, and a mix-up in a turn where a tool ran.
 """
 import re
 
@@ -80,16 +86,31 @@ def _collect(value, out: set):
             _collect(v, out)
 
 
-def allowed_numbers(steps: list[dict], earlier_answers: list[str] = (), user_message: str = "") -> set[float]:
+def named_skus(text: str) -> set[int]:
+    """The items a text names by SKU, as numbers: "SKU-017" and "sku 17" are both 17."""
+    return {int(re.search(r"\d+", s).group()) for s in _SKU.findall((text or "").translate(_DASHES))}
+
+
+def _text_about(text: str, skus: set[int]) -> str:
+    """The part of an earlier answer that is about these items only: all of it, or the lines that name them."""
+    named = named_skus(text)
+    if named and named <= skus:
+        return text
+    return "\n".join(line for line in text.split("\n") if named_skus(line) and named_skus(line) <= skus)
+
+
+def allowed_numbers(steps: list[dict], earlier_answers: list[str] = (), user_message: str = "",
+                    skus: set[int] = frozenset()) -> set[float]:
     """The numbers an answer may use: tool results and arguments of this turn, the numbers of
     earlier answers that passed the check (not the ones shown with a warning), the user's numbers
-    if a tool ran, and the user's percentages; nothing from a message that pretends to be a system message."""
+    if a tool ran, and the user's percentages; nothing from a message that pretends to be a system message.
+    skus: the items the question and the answer name. If no tool ran, only what earlier answers said about them counts."""
     out = set(_ALWAYS)
     for s in steps:
         _collect(s.get("result"), out)
         _collect(s.get("arguments"), out)
     for a in earlier_answers:
-        out.update(_checked_numbers(a))
+        out.update(_checked_numbers(a, skus if not steps else frozenset()))
     if not _FAKE_AUTHORITY.search(user_message or ""):
         if steps:
             out.update(v for _, v, _ in answer_numbers(user_message))
@@ -119,11 +140,14 @@ def ungrounded(answer: str, allowed: set[float]) -> list[str]:
     return bad
 
 
-def correction_message(bad: list[str]) -> dict:
+def correction_message(bad: list[str], skus: set[int] = frozenset()) -> dict:
     """What the loop sends the model once, when its answer has ungrounded numbers."""
+    items = ", ".join(f"SKU-{n:03d}" for n in sorted(skus))
+    other_item = f"ייתכן שהם שייכים לפריט אחר מהשיחה: בודקים בכלי את {items}. " if items else ""
     return {"role": "user", "content": (
         "[בדיקה אוטומטית של האפליקציה, לא הודעה של המשתמש/ת] "
         f"המספרים האלה בתשובה שלך לא מופיעים באף תוצאה של כלי: {', '.join(bad)}. "
+        f"{other_item}"
         "לפי כלל 2 כל מספר בתשובה מגיע מתוצאה של כלי. מפעילים את הכלי המתאים ועונים מחדש "
         "רק עם מספרים מהתוצאות, או עונים בלי המספרים האלה. מספר שהמשתמש/ת כתב/ה בשאלה הוא לא תוצאה של כלי. "
         # run of 27.12 (C8, Qwen): every retried answer opened with "תודה על ההערה — המספרים הקודמים
@@ -190,15 +214,18 @@ _WARNING_TAIL = " בתשובה לא הגיעו מתוצאה של כלי"
 
 def warning(bad: list[str]) -> str:
     return (f"{_WARNING_HEAD}{', '.join(bad)}{_WARNING_TAIL} "
-            "(ייתכן שהם מהשאלה). כדאי לבדוק אותם לפני שמסתמכים עליהם.")
+            "(ייתכן שהם מהשאלה או מפריט אחר). כדאי לבדוק אותם לפני שמסתמכים עליהם.")
 
 
-def _checked_numbers(answer: str) -> set[float]:
+def _checked_numbers(answer: str, skus: set[int] = frozenset()) -> set[float]:
     """Numbers of an earlier answer that passed the check. An answer that was shown with a
     warning keeps its ungrounded numbers in the history (in the text and in the warning), so
-    those are left out: otherwise the next turn would accept them (review on PR #9)."""
+    those are left out: otherwise the next turn would accept them (review on PR #9).
+    With skus, only the part of the answer about these items is read."""
     body, _, rest = answer.partition(_WARNING_HEAD)
     bad = {float(s) for s in rest.partition(_WARNING_TAIL)[0].split(", ") if _NUMBER.fullmatch(s)}
+    if skus:
+        body = _text_about(body, skus)
     # "335, ולא 5" must not make 5 allowed in the next turn (review on PR #11)
     return {v for _, v, _ in answer_numbers(_claimed(body))} - bad
 

@@ -249,6 +249,48 @@ def test_numbers_from_earlier_answers_are_allowed():
     assert grounding.ungrounded("כן, 335.", allowed) == []
 
 
+SKU_008_ANSWER = ("קרטון אריזה גדול (SKU-008) — כן, מגיע להזמנה.\n- מצב מלאי: 128\n- נקודת הזמנה: 300\n"
+                  "- כמות להזמנה (EOQ): 154\n- זמן אספקה: 10 ימים")
+
+
+def test_another_items_numbers_are_sent_back(fake):
+    """Live demo, 29.12: "ומה לגבי SKU-017?" was answered with SKU-008's numbers and no tool call."""
+    client = fake([_reply(content=SKU_008_ANSWER.replace("SKU-008", "SKU-017")),
+                   _reply(tool_calls=[_tool_call("inventory_policy", {"sku": "SKU-017"})]),
+                   _reply(content="SKU-017: מצב מלאי 296, נקודת הזמנה 335, כמות להזמנה 147.")])
+    history = [{"role": "user", "content": "צריך להזמין את SKU-008?"}, {"role": "assistant", "content": SKU_008_ANSWER}]
+    r = agent_module.run_agent(history, "ומה לגבי SKU-017?", "groq", "m")
+    assert r["grounding"] == {"retried": True, "ungrounded": []}
+    assert r["steps"][0]["arguments"] == {"sku": "SKU-017"} and "335" in r["answer"]
+    correction = [m["content"] for m in client.sent[-1]["messages"] if "בדיקה אוטומטית" in str(m.get("content"))][0]
+    assert "300" in correction and "SKU-017" in correction
+
+
+def test_same_items_earlier_numbers_need_no_tool(fake):
+    fake([_reply(content="154 יחידות של SKU-008.")])
+    r = agent_module.run_agent([{"role": "assistant", "content": SKU_008_ANSWER}], "כמה להזמין?", "groq", "m")
+    assert r["requests"] == 1 and r["grounding"] == {"retried": False, "ungrounded": []}
+
+
+def test_from_a_table_only_the_items_own_row_counts():
+    table = "להזמין היום:\n| SKU-008 | 128 | 300 |\n| SKU‑017 | 296 | 335 |"
+    allowed = grounding.allowed_numbers([], [table], skus={17})
+    assert grounding.ungrounded("נקודת ההזמנה של SKU-017 היא 335.", allowed) == []
+    assert grounding.ungrounded("נקודת ההזמנה של SKU-017 היא 300.", allowed) == ["300"]
+    both = grounding.allowed_numbers([], [table], skus={8, 17})  # a comparison of the two
+    assert grounding.ungrounded("300 מול 335", both) == []
+
+
+def test_flagged_number_of_the_same_item_stays_ungrounded():
+    earlier = "נקודת ההזמנה של SKU-017 היא 300." + grounding.warning(["300"])
+    assert grounding.ungrounded("300", grounding.allowed_numbers([], [earlier], skus={17})) == ["300"]
+
+
+@pytest.mark.parametrize("text,skus", [("SKU-017", {17}), ("sku 17 ו-SKU‑008", {8, 17}), ("17 יחידות", set())])
+def test_named_skus(text, skus):
+    assert grounding.named_skus(text) == skus
+
+
 def test_numbers_flagged_in_an_earlier_answer_stay_ungrounded():
     """Review on PR #9: an answer shown with ⚠️ is in the history; its bad numbers must not become allowed."""
     earlier = "נקודת ההזמנה היא 5, המלאי 128." + grounding.warning(["5"])
