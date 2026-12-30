@@ -200,6 +200,20 @@ def readable_reason(text) -> str:
     return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
 
 
+def drafts_by_sku() -> dict[str, list[str]]:
+    """The saved drafts of each item, e.g. {"SKU-008": ["PR-0008"]}. A draft is not sent to the supplier,
+    so it does not count as "בדרך" and the item stays in the list (the tools, the evaluation and the
+    report all work that way). The table only says that a draft exists, so no one makes a second one."""
+    path = data_dir() / "purchase_requests.csv"
+    if not path.exists():
+        return {}
+    out: dict[str, list[str]] = {}
+    for r in pd.read_csv(path, dtype=str).itertuples():
+        if getattr(r, "status", "draft") == "draft":
+            out.setdefault(r.sku, []).append(r.request_id)
+    return out
+
+
 def reason_text(p: dict) -> str:
     # words and "=", no "≤": in right-to-left text the browser mirrors it and it reads as "≥"
     return (f"מצב המלאי = {p['inventory_position']}, נקודת הזמנה = {p['reorder_point']}, "
@@ -285,7 +299,8 @@ with tab_orders:
             st.success("אין היום פריטים שצריך להזמין. בכל הפריטים המלאי מעל נקודת ההזמנה.")
         else:
             st.caption("מסמנים את הפריטים שרוצים להזמין ולוחצים על \"הכנת טיוטות הזמנה\". "
-                       "שום דבר לא נכתב לפני אישור.")
+                       "שום דבר לא נכתב לפני אישור. טיוטה לא נשלחת לספק, ולכן הפריט נשאר ברשימה.")
+            drafts = drafts_by_sku()
             table = pd.DataFrame([{
                 "בחירה": False,
                 "מק\"ט": p["sku"],
@@ -294,7 +309,10 @@ with tab_orders:
                 "בדרך": p["on_order"],
                 "נקודת הזמנה": p["reorder_point"],
                 "כמות מומלצת": p["order_qty"],
-                "למה": reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
+                # first, so it shows at the right edge even when the reason is cut. It starts with a Hebrew
+                # word: a leading emoji made the browser lay the cell out left to right (the note went left)
+                "למה": (f"כבר יש טיוטה ({', '.join(drafts[p['sku']])}) 📝 · " if p["sku"] in drafts else "")
+                       + reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
             } for p in to_order])
             # The grid is drawn left to right, so the columns go in reverse to read right to left:
             # "בחירה" on the right edge, "למה" on the left. If the widths below change, update
