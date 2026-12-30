@@ -200,6 +200,21 @@ def readable_reason(text) -> str:
     return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
 
 
+def readable_answer(text: str) -> str:
+    """Shows the agent's answer without a mirrored "≤" or "≥" (seen in the live app on 30.12, "19 ≤ 40"
+    in the table of items to order). Between two numbers the comparison stays and is shown left to right
+    (Unicode isolate); anywhere else it is written in words, as in readable_reason. Display only: the
+    history and the prompt stay as they are, so the evaluation results still hold."""
+    def words(part: str) -> str:
+        part = re.sub(r"\s*≤\s*", " קטן או שווה ל-", part)
+        return re.sub(r"\s*≥\s*", " גדול או שווה ל-", part)
+    out, last = [], 0
+    for m in re.finditer(r"(\d[\d,.]*)\s*([≤≥])\s*(\d[\d,.]*)", text):
+        out += [words(text[last:m.start()]), f"\u2066{m[1]} {m[2]} {m[3]}\u2069"]
+        last = m.end()
+    return "".join(out) + words(text[last:])
+
+
 def reason_text(p: dict) -> str:
     # words and "=", no "≤": in right-to-left text the browser mirrors it and it reads as "≥"
     return (f"מצב המלאי = {p['inventory_position']}, נקודת הזמנה = {p['reorder_point']}, "
@@ -463,7 +478,7 @@ with tab_chat:
                 if msg.get("error"):
                     st.error(msg["content"])
                 else:
-                    st.markdown(msg["content"])
+                    st.markdown(readable_answer(msg["content"]))
                 st.caption(requests_text(msg.get("requests", 0)))
             else:
                 st.markdown(msg["content"])
