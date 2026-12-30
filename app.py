@@ -203,8 +203,8 @@ def readable_reason(text) -> str:
 def drafts_by_sku() -> dict[str, list[dict]]:
     """The saved drafts of each item, e.g. {"SKU-008": [{"request_id": "PR-0008", "qty": "154"}]}.
     A draft is not sent to the supplier, so it does not count as "בדרך" and the tools still say to
-    order the item (the evaluation and the report work that way). The order table shows these items
-    apart, under it, so no one makes a second draft."""
+    order the item (the evaluation and the report work that way). The order table leaves these items
+    out and lists the drafts under it, so no one makes a second draft."""
     path = data_dir() / "purchase_requests.csv"
     if not path.exists():
         return {}
@@ -380,19 +380,22 @@ with tab_orders:
             if "error" in r:
                 st.error(r["error"])
 
-        drafted = [p for p in to_order if p["sku"] in drafts]
-        if drafted:
-            st.markdown(f"**כבר יש טיוטה, עוד לא נשלחה לספק ({len(drafted)})**")
-            st.caption("עד שההזמנה יוצאת לספק המלאי לא משתנה, ולכן הפריטים האלה עדיין מתחת לנקודת ההזמנה. "
-                       "פירוט מלא ב\"טיוטות הזמנה שנשמרו\" למטה.")
+        # every saved draft, also of items that are not in the list (the table at the end of the tab is gone)
+        saved_drafts = [d for rows in drafts.values() for d in rows]
+        if saved_drafts:
+            one = len(saved_drafts) == 1
+            st.markdown("**טיוטת הזמנה שנשמרה**" if one else f"**טיוטות הזמנה שנשמרו ({len(saved_drafts)})**")
+            st.caption("פריט שיש לו טיוטה לא מופיע ברשימה למעלה. הטיוטה עוד לא נשלחה לספק, "
+                       "ולכן המלאי שלו לא משתנה עד שההזמנה יוצאת.")
+            stock = {i["sku"]: i for i in get_stock()["items"]}
             rtl_table(pd.DataFrame([{
-                "מק\"ט": p["sku"],
-                "שם": p["name"],
-                "טיוטה": ", ".join(d["request_id"] for d in drafts[p["sku"]]),
-                "כמות בטיוטה": ", ".join(str(d["qty"]) for d in drafts[p["sku"]]),
-                "מלאי במחסן": p["on_hand"],
-                "נקודת הזמנה": p["reorder_point"],
-            } for p in drafted]), "drafted_items")
+                "מס' טיוטה": d["request_id"],
+                "תאריך": pd.to_datetime(d.get("created_at"), errors="coerce").strftime("%d.%m.%Y"),
+                "מק\"ט": d["sku"],
+                "שם": stock.get(d["sku"], {}).get("name", ""),
+                "כמות": int(float(d["qty"])),
+                "מלאי במחסן": stock.get(d["sku"], {}).get("on_hand", ""),
+            } for d in sorted(saved_drafts, key=lambda d: d["request_id"])]), "saved_drafts")
 
         if policy["flagged"]:
             with st.expander(f"⚠️ פריטים ששווה לבדוק ({len(policy['flagged'])})"):
@@ -464,11 +467,6 @@ with tab_orders:
             fig.update_layout(showlegend=False)
             st.plotly_chart(style_chart(fig, "ביקוש יומי לאורך זמן"), width="stretch")
 
-    drafts_path = data_dir() / "purchase_requests.csv"
-    if drafts_path.exists():
-        # not "שהכנת": in the live app all visitors share this file
-        with st.expander("טיוטות הזמנה שנשמרו"):
-            drafts_table(pd.read_csv(drafts_path), "saved_drafts")
 
 
 # ---------- tab 2: chat ----------
