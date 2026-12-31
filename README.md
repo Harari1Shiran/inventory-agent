@@ -9,7 +9,7 @@
 |---|---|
 | 🌐 **דמו חי** | https://inventory-agent-jgtnc8tzhgzqceegjrjxfr.streamlit.app |
 | 📄 **עמוד הנחיתה** | https://harari1shiran.github.io/inventory-agent/ |
-| 🎬 **סרטון** | <!-- להשלים --> |
+| 🎬 **סרטון** | https://harari1shiran.github.io/inventory-agent/#video (3:37) |
 
 > האפליקציה רצה בשכבה החינמית של Streamlit Community Cloud. אחרי זמן בלי שימוש היא "נרדמת", והטעינה הראשונה יכולה לקחת עשרות שניות. זו לא תקלה: לוחצים על "Yes, get this app back up" ומחכים.
 
