@@ -199,6 +199,21 @@ def readable_reason(text) -> str:
     return re.sub(r"\s*≤\s*", " קטן או שווה ל-", text)
 
 
+def drafts_by_sku() -> dict[str, list[dict]]:
+    """The saved drafts of each item, e.g. {"SKU-008": [{"request_id": "PR-0008", "qty": "154"}]}.
+    A draft is not sent to the supplier, so it does not count as "בדרך" and the tools still say to
+    order the item (the evaluation and the report work that way). The order table leaves these items
+    out and lists the drafts under it, so no one makes a second draft."""
+    path = data_dir() / "purchase_requests.csv"
+    if not path.exists():
+        return {}
+    out: dict[str, list[dict]] = {}
+    for r in pd.read_csv(path, dtype=str).to_dict("records"):
+        if r.get("status", "draft") == "draft":
+            out.setdefault(r["sku"], []).append(r)
+    return out
+
+
 # Wording errors the models repeat (check of all answers, 30.12): Qwen wrote "המצב המלאי (296) נמוך..."
 # 8 times in the evaluation and "ולכן מגיע הזמנה" twice; GPT-OSS writes "המצב מלאי".
 WORDING_FIXES = [
@@ -308,8 +323,12 @@ with tab_orders:
 
     with st.container(border=True):
         st.subheader("מה כדאי להזמין היום")
+        drafts = drafts_by_sku()
+        open_items = [p for p in to_order if p["sku"] not in drafts]
         if not to_order:
             st.success("אין היום פריטים שצריך להזמין. בכל הפריטים המלאי מעל נקודת ההזמנה.")
+        elif not open_items:
+            st.info("לכל הפריטים שצריך להזמין היום כבר יש טיוטה. הם מופיעים למטה.")
         else:
             st.caption("מסמנים את הפריטים שרוצים להזמין ולוחצים על \"הכנת טיוטות הזמנה\". "
                        "שום דבר לא נכתב לפני אישור.")
@@ -322,7 +341,7 @@ with tab_orders:
                 "נקודת הזמנה": p["reorder_point"],
                 "כמות מומלצת": p["order_qty"],
                 "למה": reason_text(p) + ("" if p["reliable"] else " ⚠️ " + p["warning"]),
-            } for p in to_order])
+            } for p in open_items])
             # The grid is drawn left to right, so the columns go in reverse to read right to left:
             # "בחירה" on the right edge, "למה" on the left. If the widths below change, update
             # ORDERS_TABLE_WIDTH: it keeps the right edge (where reading starts) in view.
@@ -372,6 +391,23 @@ with tab_orders:
         for r in st.session_state.table_results:
             if "error" in r:
                 st.error(r["error"])
+
+        # every saved draft, also of items that are not in the list (the table at the end of the tab is gone)
+        saved_drafts = [d for rows in drafts.values() for d in rows]
+        if saved_drafts:
+            one = len(saved_drafts) == 1
+            st.markdown("**טיוטת הזמנה שנשמרה**" if one else f"**טיוטות הזמנה שנשמרו ({len(saved_drafts)})**")
+            st.caption("פריט שיש לו טיוטה לא מופיע ברשימה למעלה. הטיוטה עוד לא נשלחה לספק, "
+                       "ולכן המלאי שלו לא משתנה עד שההזמנה יוצאת.")
+            stock = {i["sku"]: i for i in get_stock()["items"]}
+            rtl_table(pd.DataFrame([{
+                "מס' טיוטה": d["request_id"],
+                "תאריך": pd.to_datetime(d.get("created_at"), errors="coerce").strftime("%d.%m.%Y"),
+                "מק\"ט": d["sku"],
+                "שם": stock.get(d["sku"], {}).get("name", ""),
+                "כמות": int(float(d["qty"])),
+                "מלאי במחסן": stock.get(d["sku"], {}).get("on_hand", ""),
+            } for d in sorted(saved_drafts, key=lambda d: d["request_id"])]), "saved_drafts")
 
         if policy["flagged"]:
             with st.expander(f"⚠️ פריטים ששווה לבדוק ({len(policy['flagged'])})"):
@@ -443,11 +479,6 @@ with tab_orders:
             fig.update_layout(showlegend=False)
             st.plotly_chart(style_chart(fig, "ביקוש יומי לאורך זמן"), width="stretch")
 
-    drafts_path = data_dir() / "purchase_requests.csv"
-    if drafts_path.exists():
-        # not "שהכנת": in the live app all visitors share this file
-        with st.expander("טיוטות הזמנה שנשמרו"):
-            drafts_table(pd.read_csv(drafts_path), "saved_drafts")
 
 
 # ---------- tab 2: chat ----------
