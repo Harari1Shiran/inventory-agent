@@ -119,13 +119,14 @@
 </section>
 
 <!-- ===== Video ===== -->
-<section class="section">
+<section class="section" id="video">
   <div class="container is-max-desktop">
     <h2 class="title has-text-centered">סרטון הדמו</h2>
     <div class="video-wrap">
-      <!-- TODO: להחליף את ה-placeholder בסרטון. YouTube: <iframe src="https://www.youtube.com/embed/VIDEO_ID" allowfullscreen></iframe>
-           או קובץ בריפו: <video src="static/demo.mp4" controls></video> -->
-      <div class="placeholder"><span style="font-size: 2.4rem;">🎬</span><span>סרטון הדמו יעלה בקרוב</span></div>
+      <video controls preload="metadata" playsinline poster="static/demo-poster.jpg">
+        <source src="static/demo.mp4" type="video/mp4">
+        הדפדפן לא מציג את הסרטון. אפשר <a href="static/demo.mp4">להוריד אותו</a>.
+      </video>
     </div>
   </div>
 </section>
