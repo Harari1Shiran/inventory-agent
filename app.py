@@ -87,9 +87,8 @@ def greeting() -> str:
         return "בוקר טוב"
     if 12 <= hour < 17:
         return "צהריים טובים"
-    if 17 <= hour < 21:
-        return "ערב טוב"
-    return "לילה טוב"
+    # "ערב טוב" until morning: "לילה טוב" is said when leaving, not as a greeting
+    return "ערב טוב"
 
 
 def style_chart(fig, title: str):
@@ -215,11 +214,24 @@ def drafts_by_sku() -> dict[str, list[dict]]:
     return out
 
 
+# Wording errors the models repeat (check of all answers, 30.12): Qwen wrote "המצב המלאי (296) נמוך..."
+# 8 times in the evaluation and "ולכן מגיע הזמנה" twice; GPT-OSS writes "המצב מלאי".
+WORDING_FIXES = [
+    # a prefix ו, ש or כש stays: "מכיוון שהמצב מלאי" -> "מכיוון שמצב המלאי"
+    (re.compile(r"(?<![\u0590-\u05FF])(ו?כ?ש?)(?:המצב המלאי|המצב מלאי)(?![\u0590-\u05FF])"), r"\1מצב המלאי"),
+    (re.compile(r"(?<![\u0590-\u05FF])(ו?)מגיע הזמנה(?=\s*(?:[.,;!:)]|$))", re.MULTILINE),
+     r"\1הגיע הזמן להזמין"),  # only at the end of a clause: "האם מגיע הזמנה מהספק?" is left alone
+]
+
+
 def readable_answer(text: str) -> str:
     """Shows the agent's answer without a mirrored "≤" or "≥" (seen in the live app on 30.12, "19 ≤ 40"
     in the table of items to order). Between two numbers the comparison stays and is shown left to right
-    (Unicode isolate); anywhere else it is written in words, as in readable_reason. Display only: the
-    history and the prompt stay as they are, so the evaluation results still hold."""
+    (Unicode isolate); anywhere else it is written in words, as in readable_reason. Also fixes the
+    WORDING_FIXES above. Display only: the history and the prompt stay as they are, so the evaluation
+    results still hold."""
+    for pattern, repl in WORDING_FIXES:
+        text = pattern.sub(repl, text)
     def words(part: str) -> str:
         part = re.sub(r"\s*≤\s*", " קטן או שווה ל-", part)
         return re.sub(r"\s*≥\s*", " גדול או שווה ל-", part)
@@ -416,7 +428,7 @@ with tab_orders:
                       else f"{p['on_hand']} במחסן")
         metric_card(m1, "מצב מלאי", p["inventory_position"], "lavender", stock_hint)
         metric_card(m2, "נקודת הזמנה", p["reorder_point"], "peach", "מתחתיה מזמינים")
-        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "עתודה למקרה של עומס")
+        metric_card(m3, "מלאי ביטחון", p["safety_stock"], "mint", "עתודה לביקוש גבוה מהצפוי")
         metric_card(m4, "כמות להזמנה", p["order_qty"], "lavender",
                     "כדאי להזמין עכשיו" if p["should_order"] else "אין צורך כרגע")
         if p["warning"]:
