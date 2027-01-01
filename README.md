@@ -10,6 +10,7 @@
 | 🌐 **דמו חי** | https://inventory-agent-jgtnc8tzhgzqceegjrjxfr.streamlit.app |
 | 📄 **עמוד הנחיתה** | https://harari1shiran.github.io/inventory-agent/ |
 | 🎬 **סרטון** | https://harari1shiran.github.io/inventory-agent/#video (3:37) |
+| 📑 **הדוח (PDF)** | https://harari1shiran.github.io/inventory-agent/report.pdf |
 
 > האפליקציה רצה בשכבה החינמית של Streamlit Community Cloud. אחרי זמן בלי שימוש היא "נרדמת", והטעינה הראשונה יכולה לקחת עשרות שניות. זו לא תקלה: לוחצים על "Yes, get this app back up" ומחכים.
 
@@ -63,6 +64,8 @@ python -m evaluation.run_conversations --models qwen --ids C1 C2   # חלק מה
 python -m evaluation.run_conversations --report                    # מאחד את כל ההרצות ל-CONVERSATIONS.md
 ```
 הרצה מלאה יכולה לעבור את המכסה החינמית של Groq (100 בקשות ביום לכל מודל). לכן מחלקים אותה עם `--ids`, גם על פני יומיים. התוצאות נשמרות ב-`evaluation/results/conversations/`. ההרצות מ-29.12 נעשו לפני שהבדיקה ב-`agent/grounding.py` התחילה לבדוק גם לאיזה פריט שייך כל מספר.
+
+בהרצות האלה Qwen ו-GPT-OSS 20B קיבלו 45/47 כל אחד. שתי שיחות של Qwen (C7 ו-C8) הורצו שוב בגלל שגיאות ספק. ההרצה החוזרת החליפה גם כשל אמיתי אחד, ובלעדיה הציון של Qwen היה 44/47.
 
 בנוסף עשינו בדיקה ידנית של 20 שאלות בשיחות ארוכות. השאלות והממצאים נמצאים ב-[`evaluation/LONG_CONVERSATIONS.md`](evaluation/LONG_CONVERSATIONS.md).
 
